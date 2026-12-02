@@ -12,6 +12,7 @@ CONF_CAPACITY = "usable_capacity_kwh"
 CONF_CHEMISTRY = "chemistry"
 CONF_CHEMISTRY_SOURCE = "chemistry_source"
 CONF_ENTITIES = "entities"
+CONF_TARIFF = "tariff"
 CONF_DEVICE = "device"
 CONF_ENABLE = "enable"
 

@@ -41,3 +41,11 @@
 **Commuter**: a usage pattern where the car leaves at a regular time on at least three weekdays.
 
 **Irregular use**: a usage pattern with fewer than three regular weekdays.
+
+**Tariff**: what the Owner pays for electricity and when: a daily schedule of prices, or the price entities Home Assistant already has.
+
+**Off-peak window**: a daily period when electricity costs less, in local time. It may run past midnight.
+
+**Export price**: what a kWh of solar earns when exported. Charging from solar costs this much.
+
+**Charge block**: one contiguous period of charging at a steady power.
