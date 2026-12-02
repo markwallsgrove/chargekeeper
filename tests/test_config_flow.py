@@ -24,6 +24,7 @@ from custom_components.chargekeeper.mapping import TESLA_DOMAIN, ZAPTEC_DOMAIN
 from .conftest import CURRENT_CONTROL, TESSI_ENTITIES, TESSI_VIN, WALL_ENERGY, Tesla
 
 ODOMETER = TESSI_ENTITIES[Role.ODOMETER]
+FAST_CHARGER = TESSI_ENTITIES[Role.FAST_CHARGER]
 CAR = {CONF_NAME: "Tessi", CONF_CAPACITY: 52.5, CONF_CHEMISTRY: "lfp"}
 
 
@@ -71,7 +72,7 @@ async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> 
 
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], CAR))
     assert result["step_id"] == "enable"
-    assert result["description_placeholders"]["entities"] == f"- {ODOMETER}\n- {CURRENT_CONTROL}"
+    assert result["description_placeholders"]["entities"] == f"- {ODOMETER}\n- {FAST_CHARGER}\n- {CURRENT_CONTROL}"
 
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_ENABLE: True}))
 
@@ -89,6 +90,7 @@ async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> 
         Role.CURRENT_CONTROL.value: CURRENT_CONTROL,
     }
     assert not _disabled(hass, ODOMETER)
+    assert not _disabled(hass, FAST_CHARGER)
     assert not _disabled(hass, CURRENT_CONTROL)
 
 
@@ -278,7 +280,8 @@ async def test_one_entity_cannot_fill_two_roles(hass: HomeAssistant) -> None:
 
 
 async def test_entities_disabled_with_their_device_are_not_offered(hass: HomeAssistant, tesla: Tesla) -> None:
-    er.async_get(hass).async_update_entity(ODOMETER, disabled_by=er.RegistryEntryDisabler.DEVICE)
+    for entity_id in (ODOMETER, FAST_CHARGER):
+        er.async_get(hass).async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.DEVICE)
     result = await _start(hass, "tesla")
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
 

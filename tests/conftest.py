@@ -24,7 +24,12 @@ TESSI_ENTITIES: dict[Role, str] = {
     Role.PLUGGED_IN: "binary_sensor.driveway_tessi_charge_cable",
     Role.LOCATION: "device_tracker.driveway_tessi_location",
     Role.ODOMETER: "sensor.driveway_tessi_odometer",
+    Role.CHARGING_STATE: "sensor.driveway_tessi_charging",
+    Role.ENERGY_ADDED: "sensor.driveway_tessi_charge_energy_added",
+    Role.FAST_CHARGER: "sensor.driveway_tessi_fast_charger_type",
 }
+# Tesla Fleet ships these disabled.
+DISABLED_ROLES = frozenset({Role.ODOMETER, Role.FAST_CHARGER})
 WALL_ENERGY = "sensor.zaptec_go_energy_meter"
 CURRENT_CONTROL = "number.home_available_current"
 
@@ -44,7 +49,7 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 
 @pytest.fixture
 def tesla(hass: HomeAssistant) -> Tesla:
-    """Tessi as Tesla Fleet registers it. The odometer is disabled, as Tesla Fleet ships it."""
+    """Tessi as Tesla Fleet registers it, with the entities Tesla Fleet ships disabled."""
     entry = MockConfigEntry(domain=TESLA_DOMAIN)
     entry.add_to_hass(hass)
     device = dr.async_get(hass).async_get_or_create(
@@ -64,9 +69,9 @@ def tesla(hass: HomeAssistant) -> Tesla:
             suggested_object_id=object_id,
             config_entry=entry,
             device_id=device.id,
-            disabled_by=er.RegistryEntryDisabler.INTEGRATION if role is Role.ODOMETER else None,
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION if role in DISABLED_ROLES else None,
         )
-        if role is not Role.ODOMETER:
+        if role not in DISABLED_ROLES:
             hass.states.async_set(entity_id, "on")
     return Tesla(device_id=device.id, entry=entry)
 

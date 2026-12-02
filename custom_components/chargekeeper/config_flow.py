@@ -53,6 +53,7 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
     """One flow per car."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Start with nothing mapped."""

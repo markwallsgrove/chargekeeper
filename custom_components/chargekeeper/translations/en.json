@@ -32,7 +32,10 @@
           "location": "Location",
           "odometer": "Odometer",
           "wall_energy": "Charger energy meter",
-          "current_control": "Current control"
+          "current_control": "Current control",
+          "charging_state": "Charging state",
+          "energy_added": "Energy added",
+          "fast_charger": "Fast charger type"
         }
       },
       "car": {
@@ -82,6 +85,14 @@
           "lfp": "LFP",
           "nmc_nca": "NMC or NCA"
         }
+      }
+    },
+    "sensor": {
+      "usable_capacity": {
+        "name": "Usable capacity"
+      },
+      "state_of_health": {
+        "name": "State of health"
       }
     }
   }

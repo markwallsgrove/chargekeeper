@@ -1,18 +1,27 @@
 """Chargekeeper: learn how a car is used and plan its charging for battery health."""
 
+from typing import Any
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.llm import async_register_api
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .chemistry import parse_vin
+from .const import CONF_ENTITIES, DOMAIN
 from .llm import ChargekeeperAPI
+from .mapping import tesla_entities
+from .recorder import STORAGE_VERSION, Recorder, store_key
+from .service import Car
 
-PLATFORMS: list[Platform] = [Platform.SELECT]
+PLATFORMS: list[Platform] = [Platform.SELECT, Platform.SENSOR]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+type ChargekeeperConfigEntry = ConfigEntry[Recorder]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -21,12 +30,32 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up one car."""
+async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry) -> bool:
+    """Set up one car and start recording its charge sessions."""
+    recorder = Recorder(hass, entry.entry_id, Car.from_entry(entry).entities)
+    await recorder.async_start()
+    entry.runtime_data = recorder
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload one car."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+async def async_unload_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry) -> bool:
+    """Unload one car and save its history."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await entry.runtime_data.async_stop()
+    return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry) -> None:
+    """Forget the car's history with the car."""
+    await Store[dict[str, Any]](hass, STORAGE_VERSION, store_key(entry.entry_id)).async_remove()
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Bring an older car's entry up to date. Home Assistant refuses a newer entry before it calls this."""
+    # 1.2 records charge sessions: map a Tesla's charging state, energy added and fast charger type.
+    vin = parse_vin(entry.unique_id or "")
+    found = {} if vin is None else {role.value: entity_id for role, entity_id in tesla_entities(hass, vin).items()}
+    entities = found | entry.data[CONF_ENTITIES]
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_ENTITIES: entities}, minor_version=2)
+    return True

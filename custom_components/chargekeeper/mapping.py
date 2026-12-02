@@ -17,6 +17,9 @@ TESLA_KEYS: dict[Role, str] = {
     Role.PLUGGED_IN: "charge_state_conn_charge_cable",
     Role.LOCATION: "location",
     Role.ODOMETER: "vehicle_state_odometer",
+    Role.CHARGING_STATE: "charge_state_charging_state",
+    Role.ENERGY_ADDED: "charge_state_charge_energy_added",
+    Role.FAST_CHARGER: "charge_state_fast_charger_type",
 }
 
 # Zaptec names each entity "<object id>_<key>". Chargekeeper changes the installation's available current,
