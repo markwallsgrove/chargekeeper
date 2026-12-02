@@ -29,7 +29,8 @@ async def london(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
 async def _plan(hass: HomeAssistant, name: str = "get_plan") -> dict[str, Any]:
     error, data = await _call(hass, name, {"car": "Tessi"})
     assert not error, data
-    return data
+    result: dict[str, Any] = data
+    return result
 
 
 def _session(ended: datetime, kwh: float, hours: float, level_after: float, wall_kwh: float | None) -> ChargeSession:
