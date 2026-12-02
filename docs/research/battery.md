@@ -60,7 +60,7 @@ LFP at 100% vs 50% SoC over one year: one review quotes about 5% vs 3% loss at 2
 
 ## 3. Tesla guidance
 
-tesla.com returned HTTP 403 to automated fetches and a bot challenge in the browser. Everything here comes from search-engine snippets of Tesla pages. All of it is **unverified** until someone reads the pages by hand.
+tesla.com returned HTTP 403 to automated fetches and a bot challenge in the browser. Everything here except the weekly 100% for the target car comes from search-engine snippets of Tesla pages, and is **unverified** until someone reads the pages by hand.
 
 - Model 3 manual, High Voltage Battery Information: [GUID-7FE78D73](https://www.tesla.com/ownersmanual/model3/en_us/GUID-7FE78D73-0A17-47C4-B21B-54F641FFAEF4.html). The current snippet defers to the touchscreen for the recommended daily and trip limits. It says to keep the limit at about 80% where the touchscreen recommends 80%, and to avoid leaving the battery at or near 0% or 100% for long periods.
 - Model Y manual snippet, [GUID-BEE08D47](https://www.tesla.com/ownersmanual/modely/is_is/GUID-BEE08D47-0CE0-4BDD-83F2-9854FB3D578F.html): for LFP, keep the limit at 100% even for daily use, and charge to 100% at least once a week.
@@ -150,6 +150,8 @@ The map-#1 percent band applies to resting SoC. "Policy" means the choice has no
 
 ## Contradictions with map #1
 
+Map #1 adopted the bands from 1 and 2 on 2 Dec 2026: 30 to 60% for LFP, 30 to 55% for NMC/NCA.
+
 1. **Band 50 to 70% for LFP.** It sits on Keil's LFP medium-fade plateau (40 to 70%). Fade there at 40 to 50 °C is among the highest Keil saw for LFP. Below 40% is lower, though the gain depends on temperature. The upper edge, 70%, is right at the step. A lower band (30 to 60%) fits the evidence better.
 2. **Same band for NMC/NCA.** 60 to 70% is above Keil's step at about 60%. An NMC/NCA band should top out at about 55 to 60%.
 3. **300 W import below 6 A.** No contradiction. The map keeps charging at the 6 A minimum (about 1.43 kW at 238 V) and allows up to 300 W from the grid when solar surplus is just under that, pausing after 10 min of low surplus. Note this runs where single-phase losses are highest (EVS38, Reick), so the import allowance should stay small.
@@ -159,7 +161,7 @@ The map-#1 percent band applies to resting SoC. "Policy" means the choice has no
 
 ## Open / unverified
 
-- All Tesla guidance (section 3): tesla.com blocked automated fetches. Someone should read the Model 3 "High Voltage Battery Information" page and the 2017 to 2023 Model 3 PDF manual by hand.
+- Tesla guidance other than the weekly 100% (section 3): tesla.com blocked automated fetches. Someone should read the Model 3 "High Voltage Battery Information" page and the 2017 to 2023 Model 3 PDF manual by hand.
 - Reason for the weekly LFP 100%: forum only. Unknown from Tesla.
 - AC 7 kW vs DC fast fade numbers: unknown (INL SAE 2015-01-1190 not readable).
 - Naumann 2018 LFP calendar numbers: paywalled, unknown.
