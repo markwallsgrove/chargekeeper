@@ -1,7 +1,7 @@
 """How the car is used, from its polled level, location and odometer. The recorder feeds each poll to step()."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from enum import StrEnum
 from statistics import median, quantiles
@@ -26,6 +26,10 @@ COMMUTER_WEEKDAYS = 3
 
 USAGE_ROLES = (Role.LEVEL, Role.LOCATION, Role.ODOMETER)
 
+# Winter is November to March. A season's own kWh per km counts once trips in it cover this distance.
+WINTER_MONTHS = frozenset({11, 12, 1, 2, 3})
+SEASON_KM = 500.0
+
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
@@ -35,6 +39,26 @@ class Pattern(StrEnum):
     LEARNING = "learning"
     COMMUTER = "commuter"
     IRREGULAR = "irregular"
+
+
+class Season(StrEnum):
+    """Part of the year with its own energy use: more in the cold."""
+
+    WINTER = "winter"
+    SUMMER = "summer"
+
+
+def season(day: date) -> Season:
+    """The season a day falls in."""
+    return Season.WINTER if day.month in WINTER_MONTHS else Season.SUMMER
+
+
+@dataclass(frozen=True, slots=True)
+class Driven:
+    """Everything trips used in one season, kept for good: level used and distance."""
+
+    used_percent: float = 0.0
+    km: float = 0.0
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -98,6 +122,7 @@ class Usage:
     departures: tuple[datetime, ...]
     away: Away | None
     trips: tuple[Trip, ...]
+    seasons: Mapping[Season, Driven] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
         """The usage as stored."""
@@ -108,6 +133,7 @@ class Usage:
             "departures": [departure.isoformat() for departure in self.departures],
             "away": None if self.away is None else self.away.to_json(),
             "trips": [trip.to_json() for trip in self.trips],
+            "seasons": {name.value: [driven.used_percent, driven.km] for name, driven in self.seasons.items()},
         }
 
     @classmethod
@@ -120,6 +146,8 @@ class Usage:
             departures=tuple(datetime.fromisoformat(departure) for departure in data["departures"]),
             away=None if data["away"] is None else Away.from_json(data["away"]),
             trips=tuple(Trip.from_json(trip) for trip in data["trips"]),
+            # Before 0.6.0 nothing was kept per season.
+            seasons={Season(name): Driven(*driven) for name, driven in data.get("seasons", {}).items()},
         )
 
 
@@ -135,6 +163,7 @@ def step(usage: Usage, poll: Poll, tz: tzinfo) -> Usage:
     departures = usage.departures
     away = usage.away
     trips = usage.trips
+    seasons = usage.seasons
     used = _drop(before, after)
     if used:
         days[day] = days.get(day, 0.0) + used
@@ -144,7 +173,11 @@ def step(usage: Usage, poll: Poll, tz: tzinfo) -> Usage:
     elif away is not None and after.get(Role.LOCATION) == HOME:
         odometer = _odometer(after)
         km = None if odometer is None or away.odometer_km is None else odometer - away.odometer_km
-        trips = (*trips, Trip(left_at=away.left_at, returned_at=poll.at, used_percent=away.used_percent + used, km=km))
+        trip = Trip(left_at=away.left_at, returned_at=poll.at, used_percent=away.used_percent + used, km=km)
+        trips = (*trips, trip)
+        if trip.km:
+            driven = seasons.get(season(day), Driven())
+            seasons = {**seasons, season(day): Driven(driven.used_percent + trip.used_percent, driven.km + trip.km)}
         away = None
     elif away is not None:
         away = replace(away, used_percent=away.used_percent + used)
@@ -157,6 +190,7 @@ def step(usage: Usage, poll: Poll, tz: tzinfo) -> Usage:
         departures=tuple(departure for departure in departures if departure.astimezone(tz).date() >= oldest),
         away=away,
         trips=tuple(trip for trip in trips if trip.left_at.astimezone(tz).date() >= oldest),
+        seasons=seasons,
     )
 
 
@@ -201,6 +235,8 @@ class Profile:
     daily_use_p90_percent: float | None
     daily_use_p90_kwh: float | None
     kwh_per_km: float | None
+    # Each season whose trips cover SEASON_KM, with its own kWh per km.
+    season_kwh_per_km: Mapping[Season, float]
     weekdays: tuple[Weekday, ...]
     pattern: Pattern
     next_departure: datetime | None
@@ -222,6 +258,11 @@ def profile(usage: Usage, now: datetime, capacity_kwh: float) -> Profile:
         daily_use_p90_percent=p90,
         daily_use_p90_kwh=None if p90 is None else p90 / 100 * capacity_kwh,
         kwh_per_km=None if not trips else sum(trip.used_percent for trip in trips) / 100 * capacity_kwh / km,
+        season_kwh_per_km={
+            name: driven.used_percent / 100 * capacity_kwh / driven.km
+            for name, driven in usage.seasons.items()
+            if driven.km >= SEASON_KM
+        },
         weekdays=weekdays,
         pattern=pattern,
         next_departure=_next_departure(weekdays, now) if pattern is Pattern.COMMUTER else None,

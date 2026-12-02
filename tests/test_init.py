@@ -1,10 +1,13 @@
+import json
+from pathlib import Path
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.chargekeeper.const import CONF_CHEMISTRY, CONF_CHEMISTRY_SOURCE
+from custom_components.chargekeeper.const import CONF_CHEMISTRY, CONF_CHEMISTRY_SOURCE, VERSION
 
 CHEMISTRY = "select.tessi_battery_chemistry"
 
@@ -41,3 +44,9 @@ async def test_the_chemistry_select_overrides_the_vin(hass: HomeAssistant, loade
     assert state.state == "nmc_nca"
     assert loaded_entry.data[CONF_CHEMISTRY] == "nmc_nca"
     assert loaded_entry.data[CONF_CHEMISTRY_SOURCE] == "owner"
+
+
+def test_the_user_agent_names_the_released_version() -> None:
+    manifest = Path(__file__).parent.parent / "custom_components" / "chargekeeper" / "manifest.json"
+
+    assert json.loads(manifest.read_text())["version"] == VERSION

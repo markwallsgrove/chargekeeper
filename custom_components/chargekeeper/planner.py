@@ -106,6 +106,8 @@ class Reason(StrEnum):
     MORNING = "morning"
     DEPARTURE = "departure"
     CALIBRATION = "calibration"
+    # A tagged calendar event or a need the Owner added.
+    EVENT = "event"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -186,6 +188,8 @@ class Situation:
     last_full: datetime | None
     # None without a tariff.
     slots: Sequence[Slot] | None
+    # Needs from the calendar and the Owner, as Reason.EVENT.
+    events: Sequence[Need] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -200,6 +204,8 @@ class Plan:
     margin: float
     ready_level: float
     calibration_due: datetime | None
+    # The event need at full that does the calibration's work, if any.
+    calibration_replaced_by: Need | None
     needs: tuple[Need, ...]
     charges: tuple[Charge, ...]
     forecast: tuple[tuple[datetime, float], ...]
@@ -228,11 +234,14 @@ def plan(situation: Situation) -> Plan:
     margin_percent = margin(situation.profile.daily_use, chosen.readiness_percentile)
     ready_level = min(FULL, max(chosen.band_low, chosen.reserve_floor + margin_percent))
     departures = _departures(situation, ready_level)
-    needs = [*departures, *_mornings(situation, ready_level, departures)]
-    due = None
+    events = [need for need in situation.events if now <= need.ready_by <= now + HORIZON]
+    needs = [*departures, *_mornings(situation, ready_level, departures), *events]
+    due = replaced = None
     if chosen.calibration:
         due = now if situation.last_full is None else max(now, situation.last_full + CALIBRATION_EVERY)
-        if (calibration := _calibration(due, needs)) is not None:
+        # A full charge for an event after calibration is due is the calibration charge.
+        replaced = next((need for need in events if need.level >= FULL_ENOUGH and need.ready_by >= due), None)
+        if replaced is None and (calibration := _calibration(due, needs)) is not None:
             needs.append(calibration)
     # Of needs at one time, the highest first: it meets the others too.
     needs.sort(key=lambda need: (need.ready_by, -need.level))
@@ -251,6 +260,7 @@ def plan(situation: Situation) -> Plan:
         margin=margin_percent,
         ready_level=ready_level,
         calibration_due=due,
+        calibration_replaced_by=replaced,
         needs=tuple(needs),
         charges=tuple(charges),
         forecast=_forecast(situation, uses, charges),
@@ -397,7 +407,7 @@ def explain(plan: Plan) -> tuple[Step, ...]:
     limits = (
         f"Never below the {plan.ready_level:.0f}% ready floor ({chosen.reserve_floor:.0f}% reserve + "
         f"{plan.margin:.0f}% for a p{chosen.readiness_percentile} day). Stay in the {chosen.band_low:.0f} to "
-        f"{chosen.band_high:.0f}% health band, except for calibration."
+        f"{chosen.band_high:.0f}% health band, except for calibration and event needs."
     )
     if plan.ready_level > chosen.band_high:
         limits += " The ready floor is above the band, so readiness wins."
@@ -427,8 +437,14 @@ def _need_text(plan: Plan) -> str:
         )
     else:
         text = f"No regular departure, so the car is at the ready floor by {MORNING:%H:%M} each morning."
+    events = [need for need in plan.needs if need.reason is Reason.EVENT]
+    if events:
+        listed = ", ".join(f"{need.label} {need.level:.0f}% by {_when(plan, need.ready_by)}" for need in events)
+        text += f" Event needs: {listed}."
     if plan.calibration_due is None:
         return text + " No calibration charge."
+    if (replaced := plan.calibration_replaced_by) is not None:
+        return text + f" {replaced.label} needs a full battery, so it replaces this week's calibration charge."
     calibration = next((need for need in plan.needs if need.reason is Reason.CALIBRATION), None)
     if calibration is None:
         return text + f" Weekly calibration to 100% is due {_when(plan, plan.calibration_due)}."

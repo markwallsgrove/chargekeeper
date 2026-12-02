@@ -9,6 +9,7 @@ from custom_components.chargekeeper.chemistry import Chemistry
 from custom_components.chargekeeper.planner import (
     DEFAULTS,
     Charge,
+    Need,
     PlanError,
     Reason,
     Situation,
@@ -43,6 +44,7 @@ def _profile(weekdays: Sequence[Weekday], use: Mapping[int, float], pattern: Pat
         daily_use_p90_percent=None,
         daily_use_p90_kwh=None,
         kwh_per_km=None,
+        season_kwh_per_km={},
         weekdays=tuple(weekdays),
         pattern=pattern,
         next_departure=None,
@@ -338,3 +340,41 @@ def test_the_shadow_plan_is_compared_with_what_the_car_did() -> None:
         0,
         None,
     )
+
+
+def _event(ready_by: datetime, level: float, label: str = "Event") -> Need:
+    return Need(ready_by=ready_by, level=level, reason=Reason.EVENT, label=label)
+
+
+def test_event_needs_in_the_week_join_the_plan() -> None:
+    soon = _event(_at(4, 8), 70, "Oxford")
+    later = _event(_at(9, 8), 70, "Too late")
+
+    result = plan(_situation(events=[soon, later]))
+
+    assert soon in result.needs
+    assert later not in result.needs
+    text = explain(result)[1].text
+    assert "Event needs: Oxford 70% by Wed 08:00." in text
+    assert "except for calibration and event needs" in explain(result)[0].text
+
+
+def test_a_full_event_after_calibration_is_due_replaces_the_calibration_charge() -> None:
+    lfp = settings(Chemistry.LFP, {})
+    full = _event(_at(4, 8), 100, "Manchester")
+
+    result = plan(_situation(settings=lfp, events=[full]))
+
+    assert result.calibration_replaced_by == full
+    assert not [need for need in result.needs if need.reason is Reason.CALIBRATION]
+    assert "Manchester needs a full battery, so it replaces this week's calibration charge." in explain(result)[1].text
+
+
+def test_a_full_event_before_calibration_is_due_does_not_replace_it() -> None:
+    lfp = settings(Chemistry.LFP, {})
+    full = _event(_at(3, 8), 100)
+
+    result = plan(_situation(settings=lfp, events=[full], last_full=datetime(2026, 10, 30, 20, tzinfo=LONDON)))
+
+    assert result.calibration_replaced_by is None
+    assert [need for need in result.needs if need.reason is Reason.CALIBRATION]

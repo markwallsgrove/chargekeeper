@@ -53,3 +53,11 @@
 **Ready floor**: the level the car must have at each need: the reserve floor plus the readiness margin, and never below the health band.
 
 **Plan explanation**: why the plan is what it is, in four steps: hard limits, need, rest from grid, charges.
+
+**Watched calendar**: a Home Assistant calendar whose events with a car tag become needs.
+
+**Event need**: a need from a watched calendar or one the Owner adds. Its level comes from the car tag (`#tessi 80%` or `#tessi 250km`), else from the trip to the event's location and back, else a full battery.
+
+**Plain car tag**: `#car` in a calendar event. It counts only while there is one car.
+
+**Winter factor**: how much more energy a km takes from November to March: 1.1 until trips in both seasons show the real ratio.

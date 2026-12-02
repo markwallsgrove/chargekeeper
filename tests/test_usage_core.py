@@ -7,7 +7,7 @@ import pytest
 
 from custom_components.chargekeeper.const import Role
 from custom_components.chargekeeper.sessions import Poll
-from custom_components.chargekeeper.usage import EMPTY, Pattern, Usage, Weekday, profile, step
+from custom_components.chargekeeper.usage import EMPTY, Driven, Pattern, Season, Usage, Weekday, profile, season, step
 
 LONDON = ZoneInfo("Europe/London")
 START = datetime(2026, 11, 2, 6, tzinfo=UTC)
@@ -141,3 +141,56 @@ def test_use_is_every_drop_and_trips_use_no_more(levels: list[int], places: list
     assert sum(trip.used_percent for trip in usage.trips) + away <= drops
     assert len(usage.trips) <= len(usage.departures) <= len(usage.trips) + 1
     assert Usage.from_json(usage.to_json()) == usage
+
+
+def _trip(at: datetime, km: float, used: int) -> list[tuple[datetime, dict[Role, str]]]:
+    return [
+        (at, {Role.LOCATION: "home", Role.LEVEL: "80", Role.ODOMETER: "1000"}),
+        (at + timedelta(hours=1), {Role.LOCATION: "not_home"}),
+        (at + timedelta(hours=2), {Role.LOCATION: "home", Role.LEVEL: str(80 - used), Role.ODOMETER: str(1000 + km)}),
+    ]
+
+
+def test_each_season_learns_its_own_use_for_good() -> None:
+    winter = datetime(2026, 1, 5, 9, tzinfo=UTC)
+    summer = datetime(2026, 7, 6, 9, tzinfo=UTC)
+    polls = [poll for week in range(3) for poll in _trip(winter + timedelta(days=7 * week), 200, 40)]
+    polls += _trip(summer, 300, 50)
+
+    usage = _run(polls)
+    learned = profile(usage, summer + timedelta(hours=3), 50)
+
+    # The winter trips left the window long ago, but the season keeps them.
+    assert [trip.km for trip in usage.trips] == [300]
+    assert usage.seasons == {Season.WINTER: Driven(120, 600), Season.SUMMER: Driven(50, 300)}
+    # Summer has too few km to say yet.
+    assert learned.season_kwh_per_km == {Season.WINTER: pytest.approx(0.1)}
+    assert Usage.from_json(usage.to_json()) == usage
+
+
+def test_usage_stored_before_seasons_reads_back() -> None:
+    stored = EMPTY.to_json()
+    del stored["seasons"]
+
+    assert Usage.from_json(stored).seasons == {}
+
+
+def test_a_trip_without_distance_teaches_no_season() -> None:
+    usage = _run(
+        [
+            (START, {Role.LOCATION: "home", Role.LEVEL: "80"}),
+            (START + timedelta(hours=1), {Role.LOCATION: "not_home"}),
+            (START + timedelta(hours=2), {Role.LOCATION: "home", Role.LEVEL: "70"}),
+        ]
+    )
+
+    assert usage.seasons == {}
+
+
+def test_seasons_are_winter_from_november_to_march() -> None:
+    assert [season(date(2026, month, 1)) for month in (10, 11, 3, 4)] == [
+        Season.SUMMER,
+        Season.WINTER,
+        Season.WINTER,
+        Season.SUMMER,
+    ]
