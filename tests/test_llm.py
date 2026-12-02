@@ -111,3 +111,23 @@ async def test_set_chemistry(hass: HomeAssistant, loaded_entry: MockConfigEntry)
     state = hass.states.get("select.tessi_battery_chemistry")
     assert state is not None
     assert state.state == "nmc_nca"
+
+
+async def test_an_entity_disabled_with_its_device_is_not_enabled(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry
+) -> None:
+    er.async_get(hass).async_update_entity(ODOMETER, disabled_by=er.RegistryEntryDisabler.DEVICE)
+
+    error, data = await _call(hass, "enable_entity", {"entity_id": ODOMETER})
+
+    assert error
+    assert data["error"] == "disabled_by_parent"
+
+
+async def test_setting_the_same_chemistry_keeps_the_vin_as_source(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry
+) -> None:
+    error, data = await _call(hass, "set_chemistry", {"car": "tessi", "chemistry": "lfp"})
+
+    assert not error
+    assert data["chemistry_source"] == "vin"

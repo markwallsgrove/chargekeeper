@@ -77,6 +77,8 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
                 if entities.keys() >= REQUIRED_ROLES:
                     await self.async_set_unique_id(vin)
                     self._abort_if_unique_id_configured()
+                    if service.mapped_level_taken(self.hass, entities):
+                        return self.async_abort(reason="already_configured")
                     self._entities = entities | _picked(user_input, CHARGER_ROLES)
                     self._detected = detect(vin)
                     self._name = device.name_by_user or device.name
@@ -91,19 +93,26 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Map each entity by hand."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._entities = _picked(user_input, tuple(Role))
-            return await self.async_step_car()
+            entities = _picked(user_input, tuple(Role))
+            if len(set(entities.values())) < len(entities):
+                errors["base"] = "entity_reused"
+            elif service.mapped_level_taken(self.hass, entities):
+                return self.async_abort(reason="already_configured")
+            else:
+                self._entities = entities
+                return await self.async_step_car()
         charger = zaptec_entities(self.hass)
         schema = dict(_entity_field(role, charger.get(role)) for role in Role)
-        return self.async_show_form(step_id="manual", data_schema=p.Schema(schema))
+        return self.async_show_form(step_id="manual", data_schema=p.Schema(schema), errors=errors)
 
     async def async_step_car(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Name the car, give its usable capacity and confirm the chemistry."""
         errors: dict[str, str] = {}
         if user_input is not None:
             name: str = user_input[CONF_NAME].strip()
-            if not name:
+            if not name or not service.gives_tag(name):
                 errors[CONF_NAME] = "name_empty"
             elif service.tag_taken(self.hass, name):
                 errors[CONF_NAME] = "tag_taken"
@@ -141,7 +150,7 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_enable(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Offer to enable the entities Home Assistant has disabled, such as the odometer."""
-        disabled = service.disabled_entities(self.hass, list(self._entities.values()))
+        disabled = service.enableable_entities(self.hass, list(self._entities.values()))
         if not disabled:
             return self._create()
         if user_input is not None:

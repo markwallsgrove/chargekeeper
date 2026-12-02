@@ -22,6 +22,9 @@ from .const import (
     Role,
 )
 
+# Clearing disabled_by does not bring back an entity whose device or config entry is disabled.
+DISABLED_WITH_PARENT = frozenset({er.RegistryEntryDisabler.DEVICE, er.RegistryEntryDisabler.CONFIG_ENTRY})
+
 # Home Assistant reloads the integration that owns an entity this long after it is enabled.
 RELOAD_AFTER_ENABLE_SECONDS = 30
 
@@ -67,6 +70,11 @@ def car_tag(name: str) -> str:
     return f"#{slugify(name)}"
 
 
+def gives_tag(name: str) -> bool:
+    """Whether the name has letters or digits to make a car tag. Home Assistant slugs the rest to unknown."""
+    return slugify(name) != "unknown" or name.strip().casefold() == "unknown"
+
+
 def car_data(
     *,
     name: str,
@@ -110,6 +118,15 @@ def tag_taken(hass: HomeAssistant, name: str) -> bool:
     return any(entry.data.get(CONF_TAG) == tag for entry in hass.config_entries.async_entries(DOMAIN))
 
 
+def mapped_level_taken(hass: HomeAssistant, entities: Mapping[Role, str]) -> bool:
+    """Whether another car already reads its charge level from this entity, so it is the same car."""
+    level = entities.get(Role.LEVEL)
+    return any(
+        entry.data.get(CONF_ENTITIES, {}).get(Role.LEVEL.value) == level
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    )
+
+
 def disabled_entities(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
     """The entities Home Assistant has disabled, so they have no state."""
     registry = er.async_get(hass)
@@ -117,6 +134,16 @@ def disabled_entities(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
         entity_id
         for entity_id in entity_ids
         if (entry := registry.async_get(entity_id)) is not None and entry.disabled_by is not None
+    ]
+
+
+def enableable_entities(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    """The disabled entities that enabling brings back: not those disabled with their device or config entry."""
+    registry = er.async_get(hass)
+    return [
+        entity_id
+        for entity_id in disabled_entities(hass, entity_ids)
+        if (entry := registry.async_get(entity_id)) is not None and entry.disabled_by not in DISABLED_WITH_PARENT
     ]
 
 
@@ -128,6 +155,10 @@ def enable(hass: HomeAssistant, entity_id: str) -> bool:
         raise ChargekeeperError("unknown_entity", f"{entity_id} is not in the entity registry.")
     if entry.disabled_by is None:
         return False
+    if entry.disabled_by in DISABLED_WITH_PARENT:
+        raise ChargekeeperError(
+            "disabled_by_parent", f"{entity_id} is disabled with its {entry.disabled_by.value}. Enable that first."
+        )
     registry.async_update_entity(entity_id, disabled_by=None)
     return True
 
@@ -173,6 +204,8 @@ def enable_mapped_entity(hass: HomeAssistant, entity_id: str) -> JsonObjectType:
 def set_chemistry(hass: HomeAssistant, car: Car, chemistry: Chemistry) -> JsonObjectType:
     """Set the car's chemistry, overriding what the VIN showed."""
     entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    if chemistry is car.chemistry:
+        return status(hass, car)
     hass.config_entries.async_update_entry(
         entry,
         data={**entry.data, CONF_CHEMISTRY: chemistry.value, CONF_CHEMISTRY_SOURCE: ChemistrySource.OWNER.value},

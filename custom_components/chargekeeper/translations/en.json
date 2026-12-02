@@ -58,8 +58,9 @@
     "error": {
       "not_a_car": "This device is not a Tesla Fleet vehicle.",
       "missing_entities": "Tesla Fleet has not registered this car's charge level, plugged-in or location entity.",
-      "name_empty": "Give the car a name.",
-      "tag_taken": "Another car already has this car tag. Pick another name."
+      "name_empty": "Give the car a name with letters or numbers.",
+      "tag_taken": "Another car already has this car tag. Pick another name.",
+      "entity_reused": "Pick a different entity for each role."
     },
     "abort": {
       "already_configured": "This car is already set up."
