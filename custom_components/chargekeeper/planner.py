@@ -118,6 +118,8 @@ class Need:
     level: float
     reason: Reason
     label: str
+    # Names the need across replans, so the Owner can skip it: the event's id, or the reason and the day.
+    key: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -140,6 +142,8 @@ class Charge:
     # None without a tariff.
     cost: float | None
     label: str
+    # The key of the need it meets. Empty in charges logged before needs had keys.
+    need: str
     # The block could not fit before the need, so it runs from the earliest start and falls short.
     short: bool
 
@@ -153,6 +157,7 @@ class Charge:
             "energy_kwh": self.energy_kwh,
             "cost": self.cost,
             "label": self.label,
+            "need": self.need,
             "short": self.short,
         }
 
@@ -167,6 +172,7 @@ class Charge:
             energy_kwh=data["energy_kwh"],
             cost=data["cost"],
             label=data["label"],
+            need=data.get("need", ""),
             short=data["short"],
         )
 
@@ -190,6 +196,8 @@ class Situation:
     slots: Sequence[Slot] | None
     # Needs from the calendar and the Owner, as Reason.EVENT.
     events: Sequence[Need] = ()
+    # The keys of needs the Owner said the car will not drive for.
+    skipped: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -234,14 +242,22 @@ def plan(situation: Situation) -> Plan:
     margin_percent = margin(situation.profile.daily_use, chosen.readiness_percentile)
     ready_level = min(FULL, max(chosen.band_low, chosen.reserve_floor + margin_percent))
     departures = _departures(situation, ready_level)
-    events = [need for need in situation.events if now <= need.ready_by <= now + HORIZON]
-    needs = [*departures, *_mornings(situation, ready_level, departures), *events]
+    # A skipped event cannot stand in for the calibration charge either.
+    events = [
+        need for need in situation.events if now <= need.ready_by <= now + HORIZON and need.key not in situation.skipped
+    ]
+    needs = [
+        need
+        for need in [*departures, *_mornings(situation, ready_level, departures)]
+        if need.key not in situation.skipped
+    ] + events
     due = replaced = None
     if chosen.calibration:
         due = now if situation.last_full is None else max(now, situation.last_full + CALIBRATION_EVERY)
         # A full charge for an event after calibration is due is the calibration charge.
         replaced = next((need for need in events if need.level >= FULL_ENOUGH and need.ready_by >= due), None)
-        if replaced is None and (calibration := _calibration(due, needs)) is not None:
+        calibration = None if replaced is not None else _calibration(due, needs)
+        if calibration is not None and calibration.key not in situation.skipped:
             needs.append(calibration)
     # Of needs at one time, the highest first: it meets the others too.
     needs.sort(key=lambda need: (need.ready_by, -need.level))
@@ -290,7 +306,9 @@ def _departures(situation: Situation, ready_level: float) -> list[Need]:
         if _in_horizon(situation, leaves):
             label = f"Leaves {WEEKDAYS[day.weekday()].title()} {weekday.usual:%H:%M}"
             ready_by = max(leaves - situation.settings.ready_before, situation.now)
-            needs.append(Need(ready_by=ready_by, level=ready_level, reason=Reason.DEPARTURE, label=label))
+            needs.append(
+                Need(ready_by=ready_by, level=ready_level, reason=Reason.DEPARTURE, label=label, key=f"departure-{day}")
+            )
     return needs
 
 
@@ -302,7 +320,7 @@ def _mornings(situation: Situation, ready_level: float, departures: Sequence[Nee
         at = datetime.combine(day, MORNING, situation.tz)
         if day not in leaving and _in_horizon(situation, at):
             label = f"Ready {WEEKDAYS[day.weekday()].title()} morning"
-            needs.append(Need(ready_by=at, level=ready_level, reason=Reason.MORNING, label=label))
+            needs.append(Need(ready_by=at, level=ready_level, reason=Reason.MORNING, label=label, key=f"morning-{day}"))
     return needs
 
 
@@ -311,7 +329,8 @@ def _calibration(due: datetime, needs: Sequence[Need]) -> Need | None:
     ready_by = min((need.ready_by for need in needs if need.ready_by >= due), default=None)
     if ready_by is None:
         return None
-    return Need(ready_by=ready_by, level=FULL, reason=Reason.CALIBRATION, label="Weekly calibration charge")
+    key = f"calibration-{ready_by.date()}"
+    return Need(ready_by=ready_by, level=FULL, reason=Reason.CALIBRATION, label="Weekly calibration charge", key=key)
 
 
 def _uses(situation: Situation) -> list[Use]:
@@ -373,6 +392,7 @@ def _charge(
         energy_kwh=energy,
         cost=None if situation.slots is None else block_cost(slots, start, end, wall_kw),
         label=need.label,
+        need=need.key,
         short=block is None,
     )
 

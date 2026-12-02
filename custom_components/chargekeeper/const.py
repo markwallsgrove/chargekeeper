@@ -5,7 +5,7 @@ from enum import StrEnum
 DOMAIN = "chargekeeper"
 API_ID = DOMAIN
 API_NAME = "Chargekeeper"
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 CONF_NAME = "name"
 CONF_TAG = "tag"
@@ -20,6 +20,7 @@ CONF_NEEDS = "needs"
 CONF_DEVICE = "device"
 CONF_ENABLE = "enable"
 CONF_MODE = "mode"
+CONF_NOTIFY = "notify"
 
 MIN_CAPACITY_KWH = 10
 MAX_CAPACITY_KWH = 250

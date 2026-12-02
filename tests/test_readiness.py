@@ -17,6 +17,7 @@ def _charge(start: datetime, hours: float, level_from: float, level_to: float) -
         energy_kwh=0,
         cost=None,
         label="Need",
+        need="cal-need",
         short=False,
     )
 

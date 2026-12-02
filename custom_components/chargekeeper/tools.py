@@ -117,6 +117,21 @@ def charge_now(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     return service.charge_now(hass, car, data.get("level"), cancel=data["cancel"])
 
 
+def set_notify(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Choose the notify service that tells the Owner, or stop notifications."""
+    return service.set_notify(hass, service.find_car(hass, data["car"]), data.get("service"))
+
+
+def snooze_notice(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Send a notice again in an hour."""
+    return service.snooze(hass, service.find_car(hass, data["car"]), data["notice"])
+
+
+def skip_need(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Leave a need out of the plan, or put it back."""
+    return service.skip_need(hass, service.find_car(hass, data["car"]), data["need"], undo=data["undo"])
+
+
 def get_usage(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     """How the car is used."""
     return service.usage(hass, service.find_car(hass, data["car"]))
@@ -414,6 +429,47 @@ SPECS += (
         },
         annotations=ToolAnnotations(destructive=False, idempotent=False, open_world=False),
         handler=charge_now,
+    ),
+    Spec(
+        name="set_notify",
+        title="Set notifications",
+        description=(
+            "Tell the Owner through a notify service, such as notify.mobile_app_pixel: a reminder to plug in 3 hours "
+            "before a charge, an ambiguous calendar tag, two cars on one charger, and when the car is ready for "
+            "Active mode. Leave out service to stop notifications."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Optional("service", description="The notify service"): p.All(str, p.Length(min=1)),
+        },
+        annotations=CHANGE,
+        handler=set_notify,
+    ),
+    Spec(
+        name="snooze_notice",
+        title="Snooze a notice",
+        description="Send a notice again in an hour, if it still holds then. The notice is its key, such as plug-x.",
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Required("notice", description="The notice's key"): p.All(str, p.Length(min=1)),
+        },
+        annotations=ToolAnnotations(destructive=False, idempotent=True, open_world=False),
+        handler=snooze_notice,
+    ),
+    Spec(
+        name="skip_need",
+        title="Not driving",
+        description=(
+            "The car will not drive for one need, so the plan leaves out its charge. The need is its key from "
+            "get_plan's needs, such as departure-2026-12-07. undo puts a skipped need back."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Required("need", description="The need's key"): p.All(str, p.Length(min=1)),
+            p.Optional("undo", default=False, description="Put the need back"): bool,
+        },
+        annotations=ToolAnnotations(destructive=False, idempotent=False, open_world=False),
+        handler=skip_need,
     ),
 )
 

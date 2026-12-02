@@ -23,13 +23,14 @@ from . import planner, sessions, usage
 from .active import Budget, ChargeNow
 from .const import DOMAIN, VERSION, Role
 from .needs import LOOKAHEAD, CalendarEvent, Place
+from .notify import Sent
 from .planner import SHADOW_DAYS, Charge, Plan
 from .sessions import POLL_SECONDS, SESSION_ROLES, History, Poll
 from .usage import USAGE_ROLES, Usage
 
 STORAGE_VERSION = 1
 SAVE_DELAY_SECONDS = 10
-STORES = ("sessions", "usage", "shadow", "places", "levels", "active")
+STORES = ("sessions", "usage", "shadow", "places", "levels", "active", "notices")
 
 # Nominatim asks for a User-Agent that names the app and at most one request a second.
 GEOCODE_URL = "https://nominatim.openstreetmap.org/search"
@@ -79,6 +80,7 @@ class Recorder:
         self._places_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "places"))
         self._levels_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "levels"))
         self._active_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "active"))
+        self._notices_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "notices"))
         self._level = entities.get(Role.LEVEL)
         tracked = {*SESSION_ROLES, *USAGE_ROLES}
         self._roles = {entity_id: role for role, entity_id in entities.items() if role in tracked}
@@ -97,6 +99,9 @@ class Recorder:
         self.levels: tuple[tuple[datetime, float], ...] = ()
         self.budget = Budget()
         self.charge_now: ChargeNow | None = None
+        # The notices sent to the Owner, and the needs they said the car will not drive for, until when.
+        self.sent: dict[str, Sent] = {}
+        self.skipped: dict[str, datetime] = {}
         # One lookup at a time, even when refreshes overlap.
         self._geocoding = asyncio.Lock()
         # Active mode decides and sends one round of commands at a time.
@@ -117,6 +122,9 @@ class Recorder:
         if (stored := await self._active_store.async_load()) is not None:
             self.budget = Budget.from_json(stored["budget"])
             self.charge_now = None if stored["charge_now"] is None else ChargeNow.from_json(stored["charge_now"])
+        if (stored := await self._notices_store.async_load()) is not None:
+            self.sent = {key: Sent.from_json(sent) for key, sent in stored["sent"].items()}
+            self.skipped = {key: datetime.fromisoformat(until) for key, until in stored["skipped"].items()}
         for entity_id in self._roles:
             if (state := self._hass.states.get(entity_id)) is not None:
                 self._add(entity_id, state)
@@ -139,6 +147,7 @@ class Recorder:
         await self._places_store.async_save(self._places_json())
         await self._levels_store.async_save(self._levels_json())
         await self._active_store.async_save(self._active_json())
+        await self._notices_store.async_save(self._notices_json())
 
     @callback
     def record_plan(self, latest: Plan) -> None:
@@ -164,6 +173,18 @@ class Recorder:
         """Start or end the Owner's override."""
         self.charge_now = charge_now
         self._active_store.async_delay_save(self._active_json, SAVE_DELAY_SECONDS)
+
+    @callback
+    def record_notices(self, sent: Mapping[str, Sent], skipped: Mapping[str, datetime]) -> None:
+        """Keep the notices sent and the needs skipped."""
+        self.sent, self.skipped = dict(sent), dict(skipped)
+        self._notices_store.async_delay_save(self._notices_json, SAVE_DELAY_SECONDS)
+
+    def _notices_json(self) -> dict[str, Any]:
+        return {
+            "sent": {key: sent.to_json() for key, sent in self.sent.items()},
+            "skipped": {key: until.isoformat() for key, until in self.skipped.items()},
+        }
 
     @callback
     def add_command_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:

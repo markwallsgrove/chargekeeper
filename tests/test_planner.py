@@ -141,6 +141,22 @@ def test_a_commuter_charges_as_late_as_possible_to_be_ready_an_hour_before_leavi
     assert all(level >= 20 for _, level in result.forecast)
 
 
+def test_a_skipped_departure_needs_no_charge_and_no_morning() -> None:
+    result = plan(_situation(skipped=frozenset({"departure-2026-11-04"})))
+
+    # The Owner is not driving on Wednesday: Thursday's charge now brings back Tuesday's use too.
+    assert result.charges[0].label == "Leaves Thursday 07:30"
+    assert result.charges[0].need == "departure-2026-11-05"
+    assert "Ready Wednesday morning" not in {need.label for need in result.needs}
+
+
+def test_each_need_has_a_key_that_lasts_across_replans() -> None:
+    first = plan(_situation(profile=IRREGULAR, level=35))
+    later = plan(_situation(profile=IRREGULAR, level=35, now=_at(2, 3)))
+
+    assert first.needs[1].key == later.needs[1].key == "morning-2026-11-03"
+
+
 def test_a_departure_within_the_hour_must_be_ready_now() -> None:
     result = plan(_situation(now=_at(2, 7), level=10))
 
@@ -190,8 +206,21 @@ def test_lfp_calibrates_to_full_just_before_the_first_departure_once_due() -> No
     assert result.calibration_due == _at(4, 12)
     calibration = next(charge for charge in result.charges if charge.label == "Weekly calibration charge")
     assert calibration.end == _at(5, 6, 30)
+    assert calibration.need == "calibration-2026-11-05"
     assert calibration.level_to == pytest.approx(100)
     assert "Weekly calibration to 100% finishes Thu 06:30" in explain(result)[1].text
+
+
+def test_a_skipped_calibration_needs_no_charge() -> None:
+    lfp = DEFAULTS[Chemistry.LFP]
+
+    result = plan(
+        _situation(
+            settings=lfp, last_full=_at(1, 12) - timedelta(days=4), skipped=frozenset({"calibration-2026-11-05"})
+        )
+    )
+
+    assert "Weekly calibration charge" not in {charge.label for charge in result.charges}
 
 
 def test_lfp_never_calibrated_is_due_now() -> None:
@@ -311,6 +340,7 @@ def _charge(start: datetime, cost: float | None = 0.5) -> Charge:
         energy_kwh=5,
         cost=cost,
         label="Leaves Monday 07:30",
+        need="departure-2026-12-07",
         short=False,
     )
 
@@ -324,6 +354,8 @@ def test_started_shadow_charges_stay_as_planned() -> None:
 
     assert log == (old, *latest.charges)
     assert Charge.from_json(old.to_json()) == old
+    # A charge logged before needs had keys.
+    assert Charge.from_json({k: v for k, v in old.to_json().items() if k != "need"}).need == ""
 
 
 def test_the_shadow_plan_is_compared_with_what_the_car_did() -> None:
@@ -343,7 +375,7 @@ def test_the_shadow_plan_is_compared_with_what_the_car_did() -> None:
 
 
 def _event(ready_by: datetime, level: float, label: str = "Event") -> Need:
-    return Need(ready_by=ready_by, level=level, reason=Reason.EVENT, label=label)
+    return Need(ready_by=ready_by, level=level, reason=Reason.EVENT, label=label, key=f"cal-{label}")
 
 
 def test_event_needs_in_the_week_join_the_plan() -> None:

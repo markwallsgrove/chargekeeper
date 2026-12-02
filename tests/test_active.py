@@ -28,6 +28,7 @@ CHARGE = Charge(
     energy_kwh=15.75,
     cost=None,
     label="Need",
+    need="cal-need",
     short=False,
 )
 # Plugged in at home, online, the limit and both switches known: the plan wants a charge to 70%.

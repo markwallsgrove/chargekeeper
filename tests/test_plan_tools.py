@@ -71,6 +71,7 @@ async def test_a_new_lfp_car_plans_a_calibration_charge_in_passive_mode(
         "energy_kwh": 31.5,
         "cost": None,
         "for": "Weekly calibration charge",
+        "need": "calibration-2026-12-02",
         "short": False,
     }
     assert data["forecast"][0] == {"at": "2026-12-01T20:00:00+00:00", "level": 40}
