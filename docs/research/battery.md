@@ -11,7 +11,7 @@ Primary sources only. A claim marked **unverified** comes only from a secondary 
 - Cycle fade grows with depth of discharge for all chemistries. LFP is the least sensitive ([Preger 2020](https://doi.org/10.1149/1945-7111/abae37)).
 - Charge only what is needed, just before departure: this cuts calendar ageing ([Wikner 2018](https://doi.org/10.3390/app8101825), NMC/LMO).
 - No open primary source quantifies AC 7 kW vs DC fast charging for a car. Unknown.
-- Tesla's LFP advice (100% limit, 100% once a week) and its reason could not be read from tesla.com (HTTP 403 and bot challenge). Unverified.
+- Tesla's LFP advice to charge to 100% once a week is confirmed: the Tesla app shows it for the owner's 2021 Model 3 SR+ LFP (owner observation, 2 Dec 2026). The reason could not be read from tesla.com (HTTP 403 and bot challenge).
 - Zaptec: change installation `AvailableCurrent`, not charger `maxChargeCurrent`; at most once every 15 minutes; below about 6 A the car gets no current.
 - AC charging at low current wastes a larger share of energy. Single-phase 8 A loses several points more than 16 A or 32 A ([Brincourt, EVS38](https://evs38.org); [Reick 2021](https://doi.org/10.3390/vehicles3040043)).
 
@@ -66,6 +66,7 @@ tesla.com returned HTTP 403 to automated fetches and a bot challenge in the brow
 - Model Y manual snippet, [GUID-BEE08D47](https://www.tesla.com/ownersmanual/modely/is_is/GUID-BEE08D47-0CE0-4BDD-83F2-9854FB3D578F.html): for LFP, keep the limit at 100% even for daily use, and charge to 100% at least once a week.
 - 2017 to 2023 Model 3 manual PDF: [Owners_Manual.pdf](https://www.tesla.com/ownersmanual/2017_2023_model3/en_us/Owners_Manual.pdf). Not read.
 - Model S/X snippets: below 90% for daily use.
+- Confirmed for the target car: the Tesla app tells the owner of the 2021 Model 3 SR+ LFP to charge to 100% weekly (owner observation, 2 Dec 2026).
 - Why weekly 100% (BMS calibration): stated only in forums. No Tesla source found. Unknown.
 
 Related primary evidence:
@@ -130,7 +131,7 @@ The map-#1 percent band applies to resting SoC. "Policy" means the choice has no
 | Health band (resting SoC) | 30 to 60% when no trip is near; never sit above 70% longer than needed | Keil's LFP step is above about 70%. 40 to 70% is the medium plateau; below 40% is lower again. Heat makes it worse, so prefer the low end in summer | Keil 2016 |
 | Reserve floor | 20% | Policy. Shallow DoD helps (Preger), and Tesla says avoid near 0% for long (unverified). No paper gives a floor number | Preger 2020; Tesla snippet (unverified) |
 | Readiness margin | p90 of daily use | Policy. No battery evidence. Raise it if p90 misses too often | none |
-| Calibration charge | 100% once a week, timed to finish just before departure | Tesla advice for LFP (unverified). Flat LFP voltage curve makes a full charge the reliable SoC anchor (preprint). Keil shows little extra calendar harm from 70% to 100% for LFP, so short time at 100% costs little | Tesla snippet (unverified); arXiv 2410.23646 (unverified); Rosenberger 2024; Keil 2016 |
+| Calibration charge | 100% once a week, timed to finish just before departure | Tesla advice for LFP, shown in the Tesla app for the target car (owner observation). Flat LFP voltage curve makes a full charge the reliable SoC anchor (preprint). Keil shows little extra calendar harm from 70% to 100% for LFP, so short time at 100% costs little | Tesla app (owner observation); arXiv 2410.23646 (unverified); Rosenberger 2024; Keil 2016 |
 | Ready-before-need | Finish 30 to 60 min before departure | Less time at high SoC lowers calendar ageing. The 30 to 60 min buffer is policy, to cover Rosenberger's top-up and balancing near full | Wikner 2018; Rosenberger 2024 |
 | Min current-change interval | 15 min | Zaptec limit; more often may interrupt charging | Zaptec docs |
 | Min current | 6 A (about 1.43 kW at 238 V); pause below | Zaptec allocates nothing below about 6 A. Prefer higher current where the plan allows, as 6 to 10 A wastes more | Zaptec docs; EVS38; Reick 2021 |
@@ -154,7 +155,7 @@ The map-#1 percent band applies to resting SoC. "Policy" means the choice has no
 3. **300 W import below 6 A.** No contradiction. The map keeps charging at the 6 A minimum (about 1.43 kW at 238 V) and allows up to 300 W from the grid when solar surplus is just under that, pausing after 10 min of low surplus. Note this runs where single-phase losses are highest (EVS38, Reick), so the import allowance should stay small.
 4. **1 A deadband.** Zaptec gives no 1 A figure; it says change only if the difference is at least 0.10 A, and rate-limit updates. Not a contradiction, but the 1 A is policy, not a Zaptec rule.
 5. **15 min change interval.** Matches Zaptec. No contradiction.
-6. **LFP 100% weekly.** The map treats it as Tesla guidance. The current Model 3 manual (snippet) defers to the touchscreen, and the weekly rule shows only in a Model Y snippet. The BMS-calibration reason has no Tesla source. Verify by hand before relying on it.
+6. **LFP 100% weekly.** No contradiction. The Tesla app tells the owner to charge the 2021 Model 3 SR+ LFP to 100% weekly, matching the map. Only the reason (BMS calibration) lacks a Tesla source.
 
 ## Open / unverified
 
