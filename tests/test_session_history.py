@@ -12,7 +12,6 @@ from custom_components.chargekeeper.sessions import (
     Current,
     History,
     Poll,
-    is_reading,
     step,
     usable_capacity_kwh,
 )
@@ -155,16 +154,3 @@ def test_a_stored_history_reads_back_the_same(polls: list[dict[Role, str]]) -> N
     history = _replay(*polls)
 
     assert History.from_json(history.to_json()) == history
-
-
-@pytest.mark.parametrize(
-    ("role", "value", "reading"),
-    [
-        (Role.LEVEL, "53", True),
-        (Role.ENERGY_ADDED, "0.7", True),
-        (Role.WALL_ENERGY, "on", False),
-        (Role.LOCATION, "home", True),
-    ],
-)
-def test_numeric_roles_need_numbers(role: Role, value: str, reading: bool) -> None:
-    assert is_reading(role, value) is reading

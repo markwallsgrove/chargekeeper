@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 from pathlib import Path
 from typing import Any, cast
@@ -5,18 +6,17 @@ from typing import Any, cast
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.util import dt as dt_util
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.chargekeeper import service
 from custom_components.chargekeeper.chemistry import Chemistry, ChemistrySource
 from custom_components.chargekeeper.const import CONF_ENTITIES, DOMAIN, Role
-from custom_components.chargekeeper.recorder import store_key
+from custom_components.chargekeeper.recorder import STORES, store_key
 from custom_components.chargekeeper.service import car_data
-from custom_components.chargekeeper.sessions import POLL_SECONDS
 
 from .conftest import TESSI_ENTITIES, TESSI_VIN, WALL_ENERGY, Tesla
+from .replay import poll, replay
 from .test_llm import _call
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -38,25 +38,9 @@ def _data(name: str, entities: dict[Role, str]) -> dict[str, Any]:
     )
 
 
-async def _set(hass: HomeAssistant, freezer: FrozenDateTimeFactory, states: dict[str, str]) -> None:
-    """One poll: set the states together, then let the poll finish."""
-    for entity_id, state in states.items():
-        hass.states.async_set(entity_id, state)
-    freezer.tick(POLL_SECONDS + 1)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
-
-async def _replay(hass: HomeAssistant, freezer: FrozenDateTimeFactory, name: str) -> None:
-    """Set each recorded state at the time Home Assistant saw it, then let the last poll finish."""
+def _recorded(name: str) -> list[tuple[datetime, str, str]]:
     rows: list[list[str]] = json.loads((FIXTURES / name).read_text())
-    for at, entity_id, state in rows:
-        moment = dt_util.parse_datetime(at)
-        assert moment is not None
-        freezer.move_to(moment)
-        async_fire_time_changed(hass, moment)
-        hass.states.async_set(entity_id, state)
-    await _set(hass, freezer, {})
+    return [(datetime.fromisoformat(at), entity_id, state) for at, entity_id, state in rows]
 
 
 @pytest.fixture
@@ -78,7 +62,7 @@ def _sessions(hass: HomeAssistant) -> list[dict[str, Any]]:
 async def test_tessis_recorded_sessions_give_her_capacity(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, tessi: MockConfigEntry
 ) -> None:
-    await _replay(hass, freezer, "tessi_sessions.json")
+    await replay(hass, freezer, _recorded("tessi_sessions.json"))
 
     sessions = _sessions(hass)
     assert [(s["started_at"], s["level_before"], s["level_after"], s["capacity_kwh"]) for s in sessions] == [
@@ -106,7 +90,7 @@ async def test_the_health_sensors_show_the_median_capacity(
 ) -> None:
     assert hass.states.get(CAPACITY).state == "unknown"  # type: ignore[union-attr]
 
-    await _replay(hass, freezer, "tessi_sessions.json")
+    await replay(hass, freezer, _recorded("tessi_sessions.json"))
 
     capacity = hass.states.get(CAPACITY)
     assert capacity is not None
@@ -120,7 +104,7 @@ async def test_the_health_sensors_show_the_median_capacity(
 async def test_the_tools_list_sessions_health_and_csv(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, tessi: MockConfigEntry
 ) -> None:
-    await _replay(hass, freezer, "tessi_sessions.json")
+    await replay(hass, freezer, _recorded("tessi_sessions.json"))
 
     error, data = await _call(hass, "list_sessions", {"car": "#tessi", "limit": 1})
     assert not error
@@ -155,30 +139,30 @@ async def test_the_tools_list_sessions_health_and_csv(
 async def test_a_session_in_progress_survives_a_restart(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, tessi: MockConfigEntry
 ) -> None:
-    await _set(hass, freezer, {LEVEL: "50", ENERGY: "0", CHARGING_STATE: "stopped"})
+    await poll(hass, freezer, {LEVEL: "50", ENERGY: "0", CHARGING_STATE: "stopped"})
     hass.states.async_set(CHARGING_STATE, "charging")
     hass.states.async_set(LEVEL, "51")
 
     assert await hass.config_entries.async_unload(tessi.entry_id)
-    await _set(hass, freezer, {LEVEL: "60", ENERGY: "5"})
+    await poll(hass, freezer, {LEVEL: "60", ENERGY: "5"})
     assert await hass.config_entries.async_setup(tessi.entry_id)
     await hass.async_block_till_done()
 
     error, data = await _call(hass, "list_sessions", {"car": "Tessi"})
     assert not error
     assert data["in_progress"]["level_before"] == 50
-    await _set(hass, freezer, {CHARGING_STATE: "complete", LEVEL: "80", ENERGY: "15"})
+    await poll(hass, freezer, {CHARGING_STATE: "complete", LEVEL: "80", ENERGY: "15"})
     assert [(s["level_before"], s["level_after"], s["energy_added_kwh"]) for s in _sessions(hass)] == [(50, 80, 15)]
 
 
 async def test_states_that_are_not_readings_change_nothing(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, tessi: MockConfigEntry
 ) -> None:
-    await _set(hass, freezer, {LEVEL: "50", ENERGY: "0", CHARGING_STATE: "charging"})
-    await _set(hass, freezer, {LEVEL: "on"})
-    await _set(hass, freezer, {LEVEL: "unavailable", CHARGING_STATE: "unknown"})
+    await poll(hass, freezer, {LEVEL: "50", ENERGY: "0", CHARGING_STATE: "charging"})
+    await poll(hass, freezer, {LEVEL: "on"})
+    await poll(hass, freezer, {LEVEL: "unavailable", CHARGING_STATE: "unknown"})
     hass.states.async_remove(LEVEL)
-    await _set(hass, freezer, {})
+    await poll(hass, freezer, {})
 
     assert tessi.runtime_data.history.values[Role.LEVEL] == "50"
     assert tessi.runtime_data.history.values[Role.CHARGING_STATE] == "charging"
@@ -188,12 +172,12 @@ async def test_removing_a_car_forgets_its_sessions(
     hass: HomeAssistant, hass_storage: dict[str, Any], freezer: FrozenDateTimeFactory, tessi: MockConfigEntry
 ) -> None:
     assert await hass.config_entries.async_unload(tessi.entry_id)
-    assert store_key(tessi.entry_id) in hass_storage
+    assert {store_key(tessi.entry_id, name) for name in STORES} <= hass_storage.keys()
 
     await hass.config_entries.async_remove(tessi.entry_id)
     await hass.async_block_till_done()
 
-    assert store_key(tessi.entry_id) not in hass_storage
+    assert not {store_key(tessi.entry_id, name) for name in STORES} & hass_storage.keys()
 
 
 async def test_an_older_tesla_entry_gains_the_session_entities(hass: HomeAssistant, tesla: Tesla) -> None:

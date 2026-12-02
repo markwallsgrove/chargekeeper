@@ -31,8 +31,6 @@ SESSION_ROLES = (
     Role.WALL_ENERGY,
 )
 
-NUMERIC_ROLES = frozenset({Role.LEVEL, Role.ENERGY_ADDED, Role.WALL_ENERGY})
-
 # Tesla's fast charger type for each kind of current. <invalid> means no fast charger.
 AC_CHARGER_TYPES = frozenset({"<invalid>", "ACSingleWireCAN", "MCSingleWireCAN"})
 DC_CHARGER_TYPES = frozenset({"Supercharger", "CHAdeMO", "Combo"})
@@ -201,17 +199,6 @@ class History:
 
 
 EMPTY = History(values={}, started=None, sessions=())
-
-
-def is_reading(role: Role, value: str) -> bool:
-    """Whether the value is one step() can use: a number for the roles it calculates with."""
-    if role not in NUMERIC_ROLES:
-        return True
-    try:
-        float(value)
-    except ValueError:
-        return False
-    return True
 
 
 def step(history: History, poll: Poll) -> History:

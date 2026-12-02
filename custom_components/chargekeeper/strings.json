@@ -93,6 +93,54 @@
       },
       "state_of_health": {
         "name": "State of health"
+      },
+      "days_learned": {
+        "name": "Days learned"
+      },
+      "daily_use": {
+        "name": "Daily use (p90)",
+        "state_attributes": {
+          "energy_kwh": {
+            "name": "Energy"
+          }
+        }
+      },
+      "energy_per_distance": {
+        "name": "Energy per distance"
+      },
+      "usage_pattern": {
+        "name": "Usage pattern",
+        "state": {
+          "learning": "Learning",
+          "commuter": "Commuter",
+          "irregular": "Irregular"
+        },
+        "state_attributes": {
+          "monday": {
+            "name": "Monday"
+          },
+          "tuesday": {
+            "name": "Tuesday"
+          },
+          "wednesday": {
+            "name": "Wednesday"
+          },
+          "thursday": {
+            "name": "Thursday"
+          },
+          "friday": {
+            "name": "Friday"
+          },
+          "saturday": {
+            "name": "Saturday"
+          },
+          "sunday": {
+            "name": "Sunday"
+          }
+        }
+      },
+      "next_departure": {
+        "name": "Next departure"
       }
     }
   }
