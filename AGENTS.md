@@ -2,7 +2,7 @@
 
 ## Hard Rules
 
-- Spec phase: produce decisions, not product code. A decision lives on its GitHub ticket. The map only links to it.
+- A decision lives on its GitHub ticket. The map only links to it. Build only what a ticket decides.
 - Use the terms in `GLOSSARY.md`. Write Owner where you would write "user".
 - Update `GLOSSARY.md` when a term is settled. It holds definitions only, with no implementation detail.
 - Claim a ticket by assigning it to yourself before starting work.
@@ -12,7 +12,10 @@
 - Stay within the command budget (30 Tesla commands per car per day) and change charging current at most every 15 minutes.
 - MCP first: everything the Owner can see or do in the UI is also a tool in the LLM API, in the same change. UI and tools call one shared service layer.
 - `docs/research/` holds snapshots of research tickets. A later decision on a ticket overrides them.
-- Test every change. For a bug, write the failing test first and watch it fail.
+- Test every change. For a bug, write the failing test first and watch it fail. Coverage stays at 100% (branches too).
+- Run `./check` before you push or say a change is done. Fix every failure, including ones already there.
+- Every merged PR is a release: bump `version` in `manifest.json` and `pyproject.toml` together in each PR.
+- Never print a full VIN. Tests use Tessi's first 8 characters and made-up ones after.
 
 ## Authority & Links
 
@@ -24,7 +27,10 @@
 ## Setup / Test
 
 - Needs the `gh` CLI, authenticated, with access to `markwallsgrove/chargekeeper`.
-- Product code lands with #3, which adds setup and test commands here.
+- Python 3.14. `python3.14 -m venv .venv && .venv/bin/pip install -r requirements_test.txt` sets up a workspace.
+- `source .venv/bin/activate && ./check` runs ruff format, ruff, mypy (strict) and pytest, the same as CI.
+- `pytest tests/test_config_flow.py -k <name>` runs one test.
+- Integration code: `custom_components/chargekeeper/`. The LLM tools (`tools.py`) and the UI call `service.py`.
 
 ## Workflow
 

@@ -1,0 +1,115 @@
+"""Shared fixtures: a Tesla Fleet car and a Zaptec charger in the registries, and a loaded car."""
+
+from dataclasses import dataclass
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.chargekeeper.chemistry import Chemistry, ChemistrySource
+from custom_components.chargekeeper.const import DOMAIN, Role
+from custom_components.chargekeeper.mapping import TESLA_DOMAIN, TESLA_KEYS, ZAPTEC_DOMAIN
+from custom_components.chargekeeper.service import car_data
+
+pytest_plugins = ["pytest_homeassistant_custom_component"]
+
+# Tessi's VIN to position 8 (maker, model and battery), then made-up characters.
+TESSI_VIN = "LRW3F7FA0MC000001"
+
+TESSI_ENTITIES: dict[Role, str] = {
+    Role.LEVEL: "sensor.driveway_tessi_battery_level",
+    Role.CHARGE_LIMIT: "number.driveway_tessi_charge_limit",
+    Role.CHARGE_SWITCH: "switch.driveway_tessi_charge",
+    Role.PLUGGED_IN: "binary_sensor.driveway_tessi_charge_cable",
+    Role.LOCATION: "device_tracker.driveway_tessi_location",
+    Role.ODOMETER: "sensor.driveway_tessi_odometer",
+}
+WALL_ENERGY = "sensor.zaptec_go_energy_meter"
+CURRENT_CONTROL = "number.home_available_current"
+
+
+@dataclass(frozen=True, slots=True)
+class Tesla:
+    """The Tesla Fleet car in the registries."""
+
+    device_id: str
+    entry: MockConfigEntry
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
+    """Let Home Assistant load Chargekeeper from custom_components."""
+
+
+@pytest.fixture
+def tesla(hass: HomeAssistant) -> Tesla:
+    """Tessi as Tesla Fleet registers it. The odometer is disabled, as Tesla Fleet ships it."""
+    entry = MockConfigEntry(domain=TESLA_DOMAIN)
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(TESLA_DOMAIN, TESSI_VIN)},
+        manufacturer="Tesla",
+        name="Tessi",
+        serial_number=TESSI_VIN,
+    )
+    registry = er.async_get(hass)
+    for role, entity_id in TESSI_ENTITIES.items():
+        domain, object_id = entity_id.split(".")
+        registry.async_get_or_create(
+            domain,
+            TESLA_DOMAIN,
+            f"{TESSI_VIN}-{TESLA_KEYS[role]}",
+            suggested_object_id=object_id,
+            config_entry=entry,
+            device_id=device.id,
+            disabled_by=er.RegistryEntryDisabler.INTEGRATION if role is Role.ODOMETER else None,
+        )
+        if role is not Role.ODOMETER:
+            hass.states.async_set(entity_id, "on")
+    return Tesla(device_id=device.id, entry=entry)
+
+
+@pytest.fixture
+def zaptec(hass: HomeAssistant) -> None:
+    """A Zaptec charger and installation. The Owner disabled the available current."""
+    entry = MockConfigEntry(domain=ZAPTEC_DOMAIN)
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "sensor", ZAPTEC_DOMAIN, "c1_signed_meter_value_kwh", suggested_object_id="zaptec_go_energy_meter"
+    )
+    registry.async_get_or_create(
+        "number",
+        ZAPTEC_DOMAIN,
+        "i1_available_current",
+        suggested_object_id="home_available_current",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+
+@pytest.fixture
+def config_entry() -> MockConfigEntry:
+    """Tessi, not set up yet."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Tessi",
+        unique_id=TESSI_VIN,
+        data=car_data(
+            name="Tessi",
+            usable_capacity_kwh=52.5,
+            chemistry=Chemistry.LFP,
+            chemistry_source=ChemistrySource.VIN,
+            entities=TESSI_ENTITIES | {Role.WALL_ENERGY: WALL_ENERGY},
+        ),
+    )
+
+
+@pytest.fixture
+async def loaded_entry(hass: HomeAssistant, tesla: Tesla, config_entry: MockConfigEntry) -> MockConfigEntry:
+    """Tessi, set up."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    return config_entry

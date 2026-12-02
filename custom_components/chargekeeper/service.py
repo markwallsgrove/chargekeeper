@@ -1,0 +1,180 @@
+"""What the Owner can see and change, shared by the UI and the LLM tools."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import slugify
+from homeassistant.util.json import JsonObjectType
+
+from .chemistry import Chemistry, ChemistrySource
+from .const import (
+    CONF_CAPACITY,
+    CONF_CHEMISTRY,
+    CONF_CHEMISTRY_SOURCE,
+    CONF_ENTITIES,
+    CONF_NAME,
+    CONF_TAG,
+    DOMAIN,
+    Role,
+)
+
+# Home Assistant reloads the integration that owns an entity this long after it is enabled.
+RELOAD_AFTER_ENABLE_SECONDS = 30
+
+
+class ChargekeeperError(Exception):
+    """A request Chargekeeper refuses, with a key and a message for the Owner."""
+
+    def __init__(self, key: str, message: str) -> None:
+        """Keep the key for tools and the message for people."""
+        super().__init__(message)
+        self.key = key
+        self.message = message
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Car:
+    """One car, as its config entry stores it."""
+
+    entry_id: str
+    name: str
+    tag: str
+    usable_capacity_kwh: float
+    chemistry: Chemistry
+    chemistry_source: ChemistrySource
+    entities: Mapping[Role, str]
+
+    @classmethod
+    def from_entry(cls, entry: ConfigEntry) -> Car:
+        """Read the car from its entry."""
+        return cls(
+            entry_id=entry.entry_id,
+            name=entry.data[CONF_NAME],
+            tag=entry.data[CONF_TAG],
+            usable_capacity_kwh=entry.data[CONF_CAPACITY],
+            chemistry=Chemistry(entry.data[CONF_CHEMISTRY]),
+            chemistry_source=ChemistrySource(entry.data[CONF_CHEMISTRY_SOURCE]),
+            entities={Role(role): entity_id for role, entity_id in entry.data[CONF_ENTITIES].items()},
+        )
+
+
+def car_tag(name: str) -> str:
+    """The car tag for a name, such as #tessi for Tessi."""
+    return f"#{slugify(name)}"
+
+
+def car_data(
+    *,
+    name: str,
+    usable_capacity_kwh: float,
+    chemistry: Chemistry,
+    chemistry_source: ChemistrySource,
+    entities: Mapping[Role, str],
+) -> dict[str, Any]:
+    """A new car's entry data."""
+    return {
+        CONF_NAME: name,
+        CONF_TAG: car_tag(name),
+        CONF_CAPACITY: usable_capacity_kwh,
+        CONF_CHEMISTRY: chemistry.value,
+        CONF_CHEMISTRY_SOURCE: chemistry_source.value,
+        CONF_ENTITIES: {role.value: entity_id for role, entity_id in entities.items()},
+    }
+
+
+def cars(hass: HomeAssistant) -> list[Car]:
+    """Every loaded car."""
+    return [
+        Car.from_entry(entry)
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.state is ConfigEntryState.LOADED
+    ]
+
+
+def find_car(hass: HomeAssistant, name_or_tag: str) -> Car:
+    """The loaded car with this name or car tag, ignoring case and the #."""
+    wanted = slugify(name_or_tag.removeprefix("#"))
+    for car in cars(hass):
+        if wanted == car.tag.removeprefix("#"):
+            return car
+    raise ChargekeeperError("unknown_car", f"No car is called {name_or_tag}.")
+
+
+def tag_taken(hass: HomeAssistant, name: str) -> bool:
+    """Whether another car already has the car tag this name gives."""
+    tag = car_tag(name)
+    return any(entry.data.get(CONF_TAG) == tag for entry in hass.config_entries.async_entries(DOMAIN))
+
+
+def disabled_entities(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
+    """The entities Home Assistant has disabled, so they have no state."""
+    registry = er.async_get(hass)
+    return [
+        entity_id
+        for entity_id in entity_ids
+        if (entry := registry.async_get(entity_id)) is not None and entry.disabled_by is not None
+    ]
+
+
+def enable(hass: HomeAssistant, entity_id: str) -> bool:
+    """Enable an entity. False when it was already enabled."""
+    registry = er.async_get(hass)
+    entry = registry.async_get(entity_id)
+    if entry is None:
+        raise ChargekeeperError("unknown_entity", f"{entity_id} is not in the entity registry.")
+    if entry.disabled_by is None:
+        return False
+    registry.async_update_entity(entity_id, disabled_by=None)
+    return True
+
+
+def status(hass: HomeAssistant, car: Car) -> JsonObjectType:
+    """The car's settings and the state of each mapped entity."""
+    disabled = set(disabled_entities(hass, list(car.entities.values())))
+    entities: JsonObjectType = {}
+    for role, entity_id in car.entities.items():
+        state = hass.states.get(entity_id)
+        entities[role.value] = {
+            "entity_id": entity_id,
+            "state": None if state is None else state.state,
+            "enabled": entity_id not in disabled,
+        }
+    return {
+        "name": car.name,
+        "tag": car.tag,
+        "usable_capacity_kwh": car.usable_capacity_kwh,
+        "chemistry": car.chemistry.value,
+        "chemistry_source": car.chemistry_source.value,
+        "entities": entities,
+    }
+
+
+def enable_mapped_entity(hass: HomeAssistant, entity_id: str) -> JsonObjectType:
+    """Enable an entity a car uses. Chargekeeper enables no other entity."""
+    if not any(entity_id in car.entities.values() for car in cars(hass)):
+        raise ChargekeeperError("not_mapped", f"No car uses {entity_id}, so Chargekeeper will not enable it.")
+    changed = enable(hass, entity_id)
+    return {
+        "entity_id": entity_id,
+        "enabled": True,
+        "changed": changed,
+        "message": (
+            f"Home Assistant reloads the integration that owns it in about {RELOAD_AFTER_ENABLE_SECONDS} seconds."
+            if changed
+            else "It was already enabled."
+        ),
+    }
+
+
+def set_chemistry(hass: HomeAssistant, car: Car, chemistry: Chemistry) -> JsonObjectType:
+    """Set the car's chemistry, overriding what the VIN showed."""
+    entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, CONF_CHEMISTRY: chemistry.value, CONF_CHEMISTRY_SOURCE: ChemistrySource.OWNER.value},
+    )
+    return status(hass, Car.from_entry(entry))

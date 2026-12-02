@@ -1,0 +1,17 @@
+{
+  "domain": "chargekeeper",
+  "name": "Chargekeeper",
+  "codeowners": [
+    "@markwallsgrove"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "llm"
+  ],
+  "documentation": "https://github.com/markwallsgrove/chargekeeper",
+  "integration_type": "device",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/markwallsgrove/chargekeeper/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
