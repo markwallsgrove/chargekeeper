@@ -1,11 +1,13 @@
 """Chargekeeper: learn how a car is used and plan its charging for battery health."""
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.llm import async_register_api
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
@@ -17,6 +19,9 @@ from .llm import ChargekeeperAPI
 from .mapping import tesla_entities
 from .recorder import STORAGE_VERSION, STORES, Recorder, store_key
 from .service import Car
+
+# Calendar events change without a state change, so they are read again this often.
+CALENDAR_REFRESH = timedelta(minutes=15)
 
 PLATFORMS: list[Platform] = [Platform.SELECT, Platform.SENSOR]
 
@@ -38,6 +43,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry)
     entry.runtime_data = recorder
     # Passive mode: plan again with each change and record the shadow plan.
     entry.async_on_unload(recorder.add_listener(lambda: service.record_shadow_plan(hass, Car.from_entry(entry))))
+
+    @callback
+    def refresh_calendars(_now: datetime | None = None) -> None:
+        entry.async_create_background_task(
+            hass, recorder.async_refresh_calendars(Car.from_entry(entry).calendars), "chargekeeper calendars"
+        )
+
+    refresh_calendars()
+    entry.async_on_unload(async_track_time_interval(hass, refresh_calendars, CALENDAR_REFRESH))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

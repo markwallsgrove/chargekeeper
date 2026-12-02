@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import io
 from statistics import median
 from typing import Any
+import uuid
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -14,21 +15,24 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from . import planner
+from . import needs, planner
 from .chemistry import Chemistry, ChemistrySource
 from .const import (
+    CONF_CALENDARS,
     CONF_CAPACITY,
     CONF_CHEMISTRY,
     CONF_CHEMISTRY_SOURCE,
     CONF_ENTITIES,
     CONF_NAME,
+    CONF_NEEDS,
     CONF_SETTINGS,
     CONF_TAG,
     CONF_TARIFF,
     DOMAIN,
     Role,
 )
-from .planner import HORIZON, Charge, Comparison, Plan, PlanError, Situation
+from .needs import Ignored, Manual, Need, Place
+from .planner import HORIZON, Charge, Comparison, Plan, PlanError, Reason, Situation
 from .recorder import Recorder
 from .sessions import HEALTH_SESSIONS, MIN_RISE_PERCENT, ChargeSession, History, usable_capacity_kwh
 from .tariff import RATES_ATTRIBUTE, Slot, Tariff, forecast_slots, scheduled_slots
@@ -80,6 +84,9 @@ class Car:
     tariff: Tariff | None = None
     # The Owner's planner settings. Settings left out follow the chemistry's defaults.
     settings: Mapping[str, Any] = field(default_factory=dict)
+    # The calendars whose tagged events are needs, and the needs the Owner added.
+    calendars: tuple[str, ...] = ()
+    needs: tuple[Manual, ...] = ()
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> Car:
@@ -94,6 +101,8 @@ class Car:
             entities={Role(role): entity_id for role, entity_id in entry.data[CONF_ENTITIES].items()},
             tariff=None if CONF_TARIFF not in entry.data else Tariff.from_json(entry.data[CONF_TARIFF]),
             settings=entry.data.get(CONF_SETTINGS, {}),
+            calendars=tuple(entry.data.get(CONF_CALENDARS, ())),
+            needs=tuple(Manual.from_json(need) for need in entry.data.get(CONF_NEEDS, ())),
         )
 
 
@@ -486,6 +495,10 @@ def current_plan(hass: HomeAssistant, car: Car) -> Plan:
         profile=usage_profile(hass, car),
         last_full=planner.last_full(sessions),
         slots=None if car.tariff is None else price_slots(hass, car, now, now + HORIZON + timedelta(days=1)),
+        events=[
+            planner.Need(ready_by=need.ready_by, level=need.level, reason=Reason.EVENT, label=need.label)
+            for need in event_needs(hass, car)[0]
+        ],
     )
     result = planner.plan(situation)
     _recorder(hass, car).record_plan(result)
@@ -559,6 +572,7 @@ def plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "margin_percent": round(result.margin, 1),
         "settings": result.settings.to_json(),
         "calibration_due": _local(result.calibration_due),
+        "calibration_replaced_by": None if (by := result.calibration_replaced_by) is None else by.label,
         "unit": "per kWh",
         "charges": [charge_json(charge) for charge in result.charges],
         "forecast": [{"at": _local(at), "level": round(level, 1)} for at, level in result.forecast],
@@ -577,3 +591,101 @@ def explain_plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "replans": "when the prices, the charge level, the car's use or the hour change",
         "steps": steps,
     }
+
+
+def _context(hass: HomeAssistant, car: Car) -> needs.Context:
+    chosen = planner.settings(car.chemistry, car.settings)
+    return needs.Context(
+        now=dt_util.now(),
+        tz=dt_util.get_default_time_zone(),
+        tag=car.tag,
+        only_car=len(cars(hass)) == 1,
+        ready_before=chosen.ready_before,
+        reserve_floor=chosen.reserve_floor,
+        capacity_kwh=_capacity_kwh(hass, car),
+        learned=usage_profile(hass, car).season_kwh_per_km,
+        home=Place(hass.config.latitude, hass.config.longitude),
+        places=_recorder(hass, car).places,
+    )
+
+
+def event_needs(hass: HomeAssistant, car: Car) -> tuple[tuple[Need, ...], tuple[Ignored, ...]]:
+    """The needs from the car's watched calendars and the Owner, and the tagged events that give none."""
+    return needs.needs(_context(hass, car), _recorder(hass, car).events, car.needs)
+
+
+def need_json(need: Need) -> JsonObjectType:
+    """One need in local time."""
+    return {
+        "id": need.id,
+        "source": need.source.value,
+        "label": need.label,
+        "at": _local(need.at),
+        "ready_by": _local(need.ready_by),
+        "level": round(need.level, 1),
+        "basis": need.basis,
+    }
+
+
+def list_needs(hass: HomeAssistant, car: Car) -> JsonObjectType:
+    """The car's needs for the next two weeks, where they come from, and how a trip becomes a level."""
+    context = _context(hass, car)
+    found, ignored = event_needs(hass, car)
+    return {
+        "car": car.name,
+        "tag": car.tag,
+        "calendars": list(car.calendars),
+        "kwh_per_km": round(needs.kwh_per_km(context.learned, context.now.date()), 3),
+        "winter_factor": round(needs.winter_factor(context.learned), 2),
+        "needs": [need_json(need) for need in found],
+        "ignored": [{"label": event.label, "at": _local(event.at), "reason": event.reason} for event in ignored],
+    }
+
+
+def set_calendars(hass: HomeAssistant, car: Car, calendars: list[str]) -> JsonObjectType:
+    """Watch these calendars for events with the car tag, and read them now."""
+    unknown = [
+        entity_id for entity_id in calendars if not entity_id.startswith("calendar.") or not hass.states.get(entity_id)
+    ]
+    if unknown:
+        raise ChargekeeperError("unknown_calendar", f"No calendar is called {', '.join(unknown)}.")
+    entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_CALENDARS: calendars})
+    hass.async_create_task(_recorder(hass, car).async_refresh_calendars(calendars))
+    return {"car": car.name, "tag": car.tag, "calendars": list[JsonValueType](calendars)}
+
+
+def add_need(
+    hass: HomeAssistant, car: Car, at: datetime, *, level: float | None, km: float | None, label: str | None
+) -> JsonObjectType:
+    """Add a need: a level, a trip or else a full battery, by a time. Says if it replaces the calibration charge."""
+    if level is not None and km is not None:
+        raise ChargekeeperError("level_or_trip", "Give a level or a trip, not both.")
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=dt_util.get_default_time_zone())
+    if at <= dt_util.now():
+        raise ChargekeeperError("past_need", "A need must be in the future.")
+    manual = Manual(id=f"need-{uuid.uuid4().hex[:8]}", at=at, label=label or "Added need", level=level, km=km)
+    entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    stored = [need.to_json() for need in car.needs if need.at > dt_util.now()]
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_NEEDS: [*stored, manual.to_json()]})
+    car = Car.from_entry(entry)
+    need = next(need for need in event_needs(hass, car)[0] if need.id == manual.id)
+    try:
+        replaced = current_plan(hass, car).calibration_replaced_by
+    except ChargekeeperError:
+        replaced = None
+    replaces = replaced is not None and (replaced.label, replaced.ready_by) == (need.label, need.ready_by)
+    return {"car": car.name, "need": need_json(need), "replaces_calibration": replaces}
+
+
+def remove_need(hass: HomeAssistant, car: Car, need_id: str) -> JsonObjectType:
+    """Remove a need the Owner added. A calendar need goes when its event changes."""
+    if need_id.startswith("cal-"):
+        raise ChargekeeperError("calendar_need", "That need comes from the calendar: change or delete the event there.")
+    if not any(need.id == need_id for need in car.needs):
+        raise ChargekeeperError("unknown_need", f"{car.name} has no need {need_id}.")
+    entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    kept = [need.to_json() for need in car.needs if need.id != need_id]
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_NEEDS: kept})
+    return {"car": car.name, "removed": need_id}

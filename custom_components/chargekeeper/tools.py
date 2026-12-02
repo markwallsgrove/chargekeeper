@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import time
+from datetime import datetime, time
 from typing import Any, override
 
 from homeassistant.core import HomeAssistant
@@ -29,6 +29,7 @@ CAR = p.All(str, p.Length(min=1))
 PRICE = p.All(p.Coerce(float), p.Range(min=0))
 PERCENT = p.All(p.Coerce(float), p.Range(min=0, max=100))
 CLOCK = p.All(str, p.Match(r"^([01][0-9]|2[0-3]):[0-5][0-9]$"))
+WHEN = p.All(str, datetime.fromisoformat)
 
 
 def get_status(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
@@ -81,6 +82,27 @@ def set_settings(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     """Change the car's planner settings."""
     changes = {key: value for key, value in data.items() if key not in ("car", "reset")}
     return service.set_settings(hass, service.find_car(hass, data["car"]), changes, reset=data["reset"])
+
+
+def list_needs(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """The car's needs from the calendar and the Owner."""
+    return service.list_needs(hass, service.find_car(hass, data["car"]))
+
+
+def set_calendars(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Watch calendars for the car's events."""
+    return service.set_calendars(hass, service.find_car(hass, data["car"]), data["calendars"])
+
+
+def add_need(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Add a need by hand."""
+    car = service.find_car(hass, data["car"])
+    return service.add_need(hass, car, data["at"], level=data.get("level"), km=data.get("km"), label=data.get("label"))
+
+
+def remove_need(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Remove a need added by hand."""
+    return service.remove_need(hass, service.find_car(hass, data["car"]), data["id"])
 
 
 def get_usage(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
@@ -284,6 +306,62 @@ SPECS: tuple[Spec, ...] = (
         },
         annotations=CHANGE,
         handler=set_settings,
+    ),
+    Spec(
+        name="list_needs",
+        title="List needs",
+        description=(
+            "The levels the car must reach for the next two weeks: from events with the car tag in the watched "
+            "calendars, and the needs added with add_need. Each says why its level. Tagged events that give no need "
+            "come back as ignored."
+        ),
+        schema={p.Required("car", description="Name or car tag"): CAR},
+        annotations=READ,
+        handler=list_needs,
+    ),
+    Spec(
+        name="set_calendars",
+        title="Set watched calendars",
+        description=(
+            "The calendars whose events with the car tag (#tessi, #tessi 80%, #tessi 250km) are needs. "
+            "Replaces the list; an empty list watches none."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Required("calendars", description="Calendar entity ids, such as calendar.family"): [str],
+        },
+        annotations=CHANGE,
+        handler=set_calendars,
+    ),
+    Spec(
+        name="add_need",
+        title="Add a need",
+        description=(
+            "The car must reach a level by a time: give the level, or the trip in km, or neither for a full battery. "
+            "The car is ready the ready-before time earlier. Says if it replaces this week's calibration charge."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Required("at", description="When the car leaves, ISO 8601, local time if no offset"): WHEN,
+            p.Optional("level", description="Level in percent"): PERCENT,
+            p.Optional("km", description="The whole trip in km"): p.All(p.Coerce(float), p.Range(min=0, max=2000)),
+            p.Optional("label", description="What the need is for"): p.All(str, p.Length(min=1, max=100)),
+        },
+        annotations=ToolAnnotations(destructive=False, idempotent=False, open_world=False),
+        handler=add_need,
+    ),
+    Spec(
+        name="remove_need",
+        title="Remove a need",
+        description=(
+            "Remove a need added with add_need, by its id from list_needs. Calendar needs change in the calendar."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Required("id", description="The need's id"): p.All(str, p.Length(min=1)),
+        },
+        annotations=ToolAnnotations(destructive=True, idempotent=True, open_world=False),
+        handler=remove_need,
     ),
 )
 

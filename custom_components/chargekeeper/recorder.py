@@ -1,26 +1,42 @@
-"""Record one car's charge sessions and use from the states its integrations already poll. It never asks the car."""
+"""Record one car's charge sessions and use from the states its integrations already poll. It never asks the car.
 
-from collections.abc import Callable, Mapping
+It also reads the Owner's watched calendars and looks up event locations on OpenStreetMap, as needs come from them.
+"""
+
+import asyncio
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
+import logging
 from typing import Any
 
+import aiohttp
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfLength
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_change
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import DistanceConverter
 
 from . import planner, sessions, usage
-from .const import DOMAIN, Role
+from .const import DOMAIN, VERSION, Role
+from .needs import LOOKAHEAD, CalendarEvent, Place
 from .planner import Charge, Plan
 from .sessions import POLL_SECONDS, SESSION_ROLES, History, Poll
 from .usage import USAGE_ROLES, Usage
 
 STORAGE_VERSION = 1
 SAVE_DELAY_SECONDS = 10
-STORES = ("sessions", "usage", "shadow")
+STORES = ("sessions", "usage", "shadow", "places")
+
+# Nominatim asks for a User-Agent that names the app and at most one request a second.
+GEOCODE_URL = "https://nominatim.openstreetmap.org/search"
+USER_AGENT = f"Chargekeeper/{VERSION} (https://github.com/markwallsgrove/chargekeeper)"
+GEOCODE_GAP_SECONDS = 1.0
+GEOCODE_TIMEOUT_SECONDS = 10
+
+_LOGGER = logging.getLogger(__name__)
 
 NO_VALUE = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN})
 NUMERIC_ROLES = frozenset({Role.LEVEL, Role.ENERGY_ADDED, Role.WALL_ENERGY, Role.ODOMETER})
@@ -59,6 +75,7 @@ class Recorder:
         self._sessions_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "sessions"))
         self._usage_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "usage"))
         self._shadow_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "shadow"))
+        self._places_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "places"))
         tracked = {*SESSION_ROLES, *USAGE_ROLES}
         self._roles = {entity_id: role for role, entity_id in entities.items() if role in tracked}
         self._pending: dict[Role, str] = {}
@@ -69,6 +86,10 @@ class Recorder:
         self.history = sessions.EMPTY
         self.usage = usage.EMPTY
         self.shadow: tuple[Charge, ...] = ()
+        self.events: tuple[CalendarEvent, ...] = ()
+        self.places: dict[str, Place | None] = {}
+        # One lookup at a time, even when refreshes overlap.
+        self._geocoding = asyncio.Lock()
 
     async def async_start(self) -> None:
         """Load what is stored, catch up with the states now, then follow changes and the clock."""
@@ -78,6 +99,8 @@ class Recorder:
             self.usage = Usage.from_json(stored)
         if (stored := await self._shadow_store.async_load()) is not None:
             self.shadow = tuple(Charge.from_json(charge) for charge in stored["charges"])
+        if (stored := await self._places_store.async_load()) is not None:
+            self.places = {name: None if place is None else Place(*place) for name, place in stored.items()}
         for entity_id in self._roles:
             if (state := self._hass.states.get(entity_id)) is not None:
                 self._add(entity_id, state)
@@ -97,6 +120,7 @@ class Recorder:
         await self._sessions_store.async_save(self.history.to_json())
         await self._usage_store.async_save(self.usage.to_json())
         await self._shadow_store.async_save(self._shadow_json())
+        await self._places_store.async_save(self._places_json())
 
     @callback
     def record_plan(self, latest: Plan) -> None:
@@ -108,6 +132,66 @@ class Recorder:
 
     def _shadow_json(self) -> dict[str, Any]:
         return {"charges": [charge.to_json() for charge in self.shadow]}
+
+    def _places_json(self) -> dict[str, Any]:
+        return {
+            name: None if place is None else [place.latitude, place.longitude] for name, place in self.places.items()
+        }
+
+    async def async_refresh_calendars(self, calendars: Sequence[str]) -> None:
+        """Read the watched calendars ahead, look up new locations, then plan again."""
+        if not calendars:
+            self.events = ()
+        else:
+            now = dt_util.now()
+            try:
+                response = await self._hass.services.async_call(
+                    "calendar",
+                    "get_events",
+                    {"entity_id": list(calendars), "start_date_time": now, "end_date_time": now + LOOKAHEAD},
+                    blocking=True,
+                    return_response=True,
+                )
+            except HomeAssistantError as err:
+                # Keep the events read before: the calendar may be back next time.
+                _LOGGER.warning("Could not read the calendars %s: %s", ", ".join(calendars), err)
+            else:
+                tz = dt_util.get_default_time_zone()
+                calendars_found: dict[str, Any] = dict(response or {})
+                self.events = tuple(
+                    CalendarEvent.from_response(calendar, event, tz)
+                    for calendar, found in calendars_found.items()
+                    for event in found["events"]
+                )
+        await self._geocode({event.location for event in self.events if event.location is not None})
+        self._notify()
+
+    async def _geocode(self, locations: set[str]) -> None:
+        async with self._geocoding:
+            await self._geocode_new(locations)
+
+    async def _geocode_new(self, locations: set[str]) -> None:
+        new = sorted(locations - self.places.keys())
+        session = async_get_clientsession(self._hass)
+        for index, location in enumerate(new):
+            if index:
+                await asyncio.sleep(GEOCODE_GAP_SECONDS)
+            try:
+                async with session.get(
+                    GEOCODE_URL,
+                    params={"q": location, "format": "jsonv2", "limit": "1"},
+                    headers={"User-Agent": USER_AGENT},
+                    timeout=aiohttp.ClientTimeout(total=GEOCODE_TIMEOUT_SECONDS),
+                    raise_for_status=True,
+                ) as reply:
+                    found = await reply.json()
+            except (aiohttp.ClientError, TimeoutError) as err:
+                # Not cached, so the next refresh tries again.
+                _LOGGER.warning("Could not look up %s: %s", location, err)
+                continue
+            self.places[location] = Place(float(found[0]["lat"]), float(found[0]["lon"])) if found else None
+        if new:
+            self._places_store.async_delay_save(self._places_json, SAVE_DELAY_SECONDS)
 
     @callback
     def add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
