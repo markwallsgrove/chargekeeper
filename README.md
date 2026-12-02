@@ -3,7 +3,7 @@
 A Home Assistant integration that learns how your EV is used and charged, then plans charging to protect the battery, instead of topping up to 80% every night.
 
 > [!IMPORTANT]
-> Chargekeeper is early. It adds a car and its tools, but does not plan charging yet. See the [map](https://github.com/markwallsgrove/chargekeeper/issues/1) for the plan.
+> Chargekeeper is early. It plans charging and, in Active mode, charges to the plan. Solar, notifications and the dashboard are still to come: see the [map](https://github.com/markwallsgrove/chargekeeper/issues/1).
 
 ## Install
 
@@ -22,7 +22,8 @@ To use the tools from Claude or another assistant, pick the Chargekeeper API in 
 - Charge for trips in your calendar: tag an event `#tessi`, `#tessi 80%` or `#tessi 250km`.
 - Charge from spare solar when the forecast is good, and from the cheapest grid time when not.
 - Track charge sessions and battery health, with CSV export.
-- Start in Passive mode, which only advises. Switch to Active mode once you trust it.
+- Start in Passive mode, which only advises. The readiness report shows how its plans would have done. Switch to Active mode once you trust it: the Mode select, or `set_mode`.
+- In Active mode, start and stop charging at the Zaptec charger, or with the car's own switch on a plug charger. The car only gets a command while it is online, at most 30 a day.
 - Do everything through Claude too: every view and setting is an MCP tool.
 
 Tesla first (Tesla Fleet integration), with manual entity mapping for other EVs. Works with a Zaptec charger for solar following.

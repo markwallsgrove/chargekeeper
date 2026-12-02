@@ -20,13 +20,16 @@ TESLA_KEYS: dict[Role, str] = {
     Role.CHARGING_STATE: "charge_state_charging_state",
     Role.ENERGY_ADDED: "charge_state_charge_energy_added",
     Role.FAST_CHARGER: "charge_state_fast_charger_type",
+    Role.ONLINE: "state",
 }
 
 # Zaptec names each entity "<object id>_<key>". Chargekeeper changes the installation's available current,
-# not the charger's maximum, and reads energy from the charger's meter.
+# not the charger's maximum, reads energy from the charger's meter, and pauses and resumes with the charger's
+# switch, which sends Zaptec's stop and resume commands.
 ZAPTEC_KEYS: dict[Role, str] = {
     Role.WALL_ENERGY: "signed_meter_value_kwh",
     Role.CURRENT_CONTROL: "available_current",
+    Role.CHARGER_SWITCH: "charger_operation_mode",
 }
 
 

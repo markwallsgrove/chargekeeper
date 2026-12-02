@@ -7,21 +7,25 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.llm import async_register_api
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from . import service
 from .chemistry import parse_vin
-from .const import CONF_ENTITIES, DOMAIN
+from .const import CONF_ENTITIES, DOMAIN, Mode, Role
 from .llm import ChargekeeperAPI
-from .mapping import tesla_entities
+from .mapping import tesla_entities, zaptec_entities
 from .recorder import STORAGE_VERSION, STORES, Recorder, store_key
 from .service import Car
 
 # Calendar events change without a state change, so they are read again this often.
 CALENDAR_REFRESH = timedelta(minutes=15)
+# Active mode checks the plan this often, so a charge starts and stops within minutes of its time.
+FOLLOW_PLAN = timedelta(minutes=5)
+# Active mode acts again when these change: the car coming online can take the commands that waited.
+CONTROL_ROLES = (Role.ONLINE, Role.CHARGER_SWITCH, Role.CHARGE_SWITCH, Role.CHARGE_LIMIT)
 
 PLATFORMS: list[Platform] = [Platform.SELECT, Platform.SENSOR]
 
@@ -41,8 +45,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry)
     recorder = Recorder(hass, entry.entry_id, Car.from_entry(entry).entities)
     await recorder.async_start()
     entry.runtime_data = recorder
-    # Passive mode: plan again with each change and record the shadow plan.
-    entry.async_on_unload(recorder.add_listener(lambda: service.record_shadow_plan(hass, Car.from_entry(entry))))
+
+    @callback
+    def follow_plan(*_args: object) -> None:
+        if Car.from_entry(entry).mode is Mode.ACTIVE:
+            entry.async_create_background_task(hass, service.drive(hass, Car.from_entry(entry)), "chargekeeper active")
+
+    @callback
+    def replan() -> None:
+        # Passive mode plans again with each change and records the shadow plan. Active mode also acts on it.
+        car = Car.from_entry(entry)
+        if car.mode is Mode.ACTIVE:
+            follow_plan()
+        else:
+            service.record_shadow_plan(hass, car)
+
+    entities = Car.from_entry(entry).entities
+    entry.async_on_unload(recorder.add_listener(replan))
+    entry.async_on_unload(
+        async_track_state_change_event(
+            hass, [entities[role] for role in CONTROL_ROLES if role in entities], follow_plan
+        )
+    )
+    entry.async_on_unload(async_track_time_interval(hass, follow_plan, FOLLOW_PLAN))
 
     @callback
     def refresh_calendars(_now: datetime | None = None) -> None:
@@ -72,8 +97,12 @@ async def async_remove_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Bring an older car's entry up to date. Home Assistant refuses a newer entry before it calls this."""
     # 1.2 records charge sessions: map a Tesla's charging state, energy added and fast charger type.
+    # 1.3 has Active mode: map a Tesla's online state, and the Zaptec charger's switch when its meter is mapped.
     vin = parse_vin(entry.unique_id or "")
     found = {} if vin is None else {role.value: entity_id for role, entity_id in tesla_entities(hass, vin).items()}
+    charger = zaptec_entities(hass)
+    if Role.CHARGER_SWITCH in charger and charger.get(Role.WALL_ENERGY) in entry.data[CONF_ENTITIES].values():
+        found[Role.CHARGER_SWITCH.value] = charger[Role.CHARGER_SWITCH]
     entities = found | entry.data[CONF_ENTITIES]
-    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_ENTITIES: entities}, minor_version=2)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_ENTITIES: entities}, minor_version=3)
     return True

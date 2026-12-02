@@ -11,8 +11,9 @@ from homeassistant.util.json import JsonObjectType
 import probatio as p
 
 from . import service
+from .active import MIN_LIMIT
 from .chemistry import Chemistry
-from .const import DOMAIN
+from .const import DOMAIN, Mode
 from .tariff import Preset, TariffError, Window, tariff
 
 PROMPT = (
@@ -103,6 +104,17 @@ def add_need(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
 def remove_need(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     """Remove a need added by hand."""
     return service.remove_need(hass, service.find_car(hass, data["car"]), data["id"])
+
+
+def set_mode(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Switch the car between Passive and Active."""
+    return service.set_mode(hass, service.find_car(hass, data["car"]), Mode(data["mode"]), confirm=data["confirm"])
+
+
+def charge_now(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Charge now, or stop charging now."""
+    car = service.find_car(hass, data["car"])
+    return service.charge_now(hass, car, data.get("level"), cancel=data["cancel"])
 
 
 def get_usage(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
@@ -270,7 +282,9 @@ SPECS: tuple[Spec, ...] = (
         description=(
             "The car's charges for the next week, its forecast charge level and the hard limits behind them. "
             "In Passive mode Chargekeeper only plans: shadow compares each day's planned charges with what the car "
-            "did at home. Times are local; costs are in the tariff's currency."
+            "did at home, and readiness says how the plan would have done over the logged days. In Active mode it "
+            "also charges the car to the plan; commands_today counts the Tesla commands against the daily budget. "
+            "Times are local; costs are in the tariff's currency."
         ),
         schema={p.Required("car", description="Name or car tag"): CAR},
         annotations=READ,
@@ -362,6 +376,44 @@ SPECS: tuple[Spec, ...] = (
         },
         annotations=ToolAnnotations(destructive=True, idempotent=True, open_world=False),
         handler=remove_need,
+    ),
+)
+
+
+SPECS += (
+    Spec(
+        name="set_mode",
+        title="Set mode",
+        description=(
+            "Switch the car between passive (Chargekeeper only plans) and active (it sets the charge limit and "
+            "starts and stops charging to the plan, never waking the car). Switching to active first returns "
+            "confirm_needed with a question: ask the Owner it word for word, and call again with confirm only "
+            "when they agree. Switching to passive lets the car charge again if Active mode paused it."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Required("mode"): p.In([mode.value for mode in Mode]),
+            p.Optional("confirm", default=False, description="The Owner agreed to the question"): bool,
+        },
+        annotations=CHANGE,
+        handler=set_mode,
+    ),
+    Spec(
+        name="charge_now",
+        title="Charge now",
+        description=(
+            "Active mode only: charge now to a level, by default the top of the health band. It ends when the car "
+            "reaches the level or is unplugged, then the plan takes over. cancel stops it early."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Optional("level", description="Level in percent"): p.All(
+                p.Coerce(float), p.Range(min=MIN_LIMIT, max=100)
+            ),
+            p.Optional("cancel", default=False, description="Stop charging now and follow the plan"): bool,
+        },
+        annotations=ToolAnnotations(destructive=False, idempotent=False, open_world=False),
+        handler=charge_now,
     ),
 )
 

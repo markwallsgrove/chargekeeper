@@ -15,7 +15,7 @@ from custom_components.chargekeeper.const import CONF_ENTITIES, DOMAIN, Role
 from custom_components.chargekeeper.recorder import STORES, store_key
 from custom_components.chargekeeper.service import car_data
 
-from .conftest import TESSI_ENTITIES, TESSI_VIN, WALL_ENERGY, Tesla
+from .conftest import CHARGER_SWITCH, TESSI_ENTITIES, TESSI_VIN, WALL_ENERGY, Tesla
 from .replay import poll, replay
 from .test_llm import _call
 
@@ -194,9 +194,33 @@ async def test_an_older_tesla_entry_gains_the_session_entities(hass: HomeAssista
 
     assert await hass.config_entries.async_setup(entry.entry_id)
 
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entry.data[CONF_ENTITIES] == {role.value: entity_id for role, entity_id in TESSI_ENTITIES.items()} | {
         Role.WALL_ENERGY.value: WALL_ENERGY
+    }
+
+
+@pytest.mark.usefixtures("zaptec")
+async def test_an_older_entry_on_a_zaptec_charger_gains_its_switch_and_the_online_state(
+    hass: HomeAssistant, tesla: Tesla
+) -> None:
+    old: dict[Role, str] = {role: entity_id for role, entity_id in TESSI_ENTITIES.items() if role is not Role.ONLINE}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Tessi",
+        unique_id=TESSI_VIN,
+        version=1,
+        minor_version=2,
+        data=_data("Tessi", old | {Role.WALL_ENERGY: WALL_ENERGY}),
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.minor_version == 3
+    assert entry.data[CONF_ENTITIES] == {role.value: entity_id for role, entity_id in TESSI_ENTITIES.items()} | {
+        Role.WALL_ENERGY.value: WALL_ENERGY,
+        Role.CHARGER_SWITCH.value: CHARGER_SWITCH,
     }
 
 
@@ -207,7 +231,7 @@ async def test_an_older_entry_set_up_by_hand_keeps_its_entities(hass: HomeAssist
 
     assert await hass.config_entries.async_setup(entry.entry_id)
 
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entry.data[CONF_ENTITIES] == {role.value: entity_id for role, entity_id in entities.items()}
 
 

@@ -9,8 +9,10 @@ from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfEnergyDistance, 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import service
+from .active import COMMAND_BUDGET
 from .const import DOMAIN
 from .recorder import Recorder
 from .service import Car
@@ -31,6 +33,7 @@ async def async_setup_entry(
             EnergyPerDistanceSensor(entry),
             UsagePatternSensor(entry),
             NextDepartureSensor(entry),
+            CommandsTodaySensor(entry),
         ]
     )
 
@@ -201,3 +204,24 @@ class NextDepartureSensor(UsageSensor):
     def native_value(self) -> datetime | None:
         """Unknown unless the car is used like a commuter's."""
         return self._profile.next_departure
+
+
+class CommandsTodaySensor(RecorderSensor):
+    """The Tesla commands Active mode sent today. The count starts again each local day."""
+
+    _attr_native_unit_of_measurement = "commands"
+
+    def __init__(self, entry: ConfigEntry[Recorder]) -> None:
+        """The commands sensor."""
+        super().__init__(entry, "commands_today")
+        self._attr_extra_state_attributes = {"budget": COMMAND_BUDGET}
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the recorder, and each round of commands."""
+        await super().async_added_to_hass()
+        self.async_on_remove(self._entry.runtime_data.add_command_listener(self.async_write_ha_state))
+
+    @property
+    def native_value(self) -> int:
+        """Commands sent today."""
+        return self._entry.runtime_data.budget.used(dt_util.now().date())

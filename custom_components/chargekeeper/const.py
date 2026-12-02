@@ -5,7 +5,7 @@ from enum import StrEnum
 DOMAIN = "chargekeeper"
 API_ID = DOMAIN
 API_NAME = "Chargekeeper"
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 CONF_NAME = "name"
 CONF_TAG = "tag"
@@ -19,9 +19,17 @@ CONF_CALENDARS = "calendars"
 CONF_NEEDS = "needs"
 CONF_DEVICE = "device"
 CONF_ENABLE = "enable"
+CONF_MODE = "mode"
 
 MIN_CAPACITY_KWH = 10
 MAX_CAPACITY_KWH = 250
+
+
+class Mode(StrEnum):
+    """Whether Chargekeeper only plans, or also charges the car to its plan."""
+
+    PASSIVE = "passive"
+    ACTIVE = "active"
 
 
 class Role(StrEnum):
@@ -38,6 +46,8 @@ class Role(StrEnum):
     CHARGING_STATE = "charging_state"
     ENERGY_ADDED = "energy_added"
     FAST_CHARGER = "fast_charger"
+    ONLINE = "online"
+    CHARGER_SWITCH = "charger_switch"
 
 
 # Chargekeeper cannot learn or plan without these.
@@ -55,4 +65,6 @@ ROLE_DOMAINS: dict[Role, list[str]] = {
     Role.CHARGING_STATE: ["sensor"],
     Role.ENERGY_ADDED: ["sensor"],
     Role.FAST_CHARGER: ["sensor"],
+    Role.ONLINE: ["binary_sensor"],
+    Role.CHARGER_SWITCH: ["switch"],
 }

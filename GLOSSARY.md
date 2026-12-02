@@ -6,7 +6,7 @@
 
 **Passive mode**: Chargekeeper advises and records shadow plans but never controls charging. The default.
 
-**Active mode**: Chargekeeper controls charging to follow the plan.
+**Active mode**: Chargekeeper controls charging to follow the plan: it sets the charge limit and starts and stops charging, at the charger switch when there is one, else at the car. It never wakes the car.
 
 **Shadow plan**: the plan Chargekeeper would have followed in Passive mode, kept to compare with what happened.
 
@@ -26,7 +26,7 @@
 
 **State of health**: usable capacity now as a share of usable capacity when new.
 
-**Command budget**: the most commands Chargekeeper may send to the car in a day.
+**Command budget**: the most commands Chargekeeper may send to the car in a local day: 30. Commands to the charger do not count.
 
 **Current control**: the entity Chargekeeper changes to set the charging current, on the car or the charger.
 
@@ -61,3 +61,9 @@
 **Plain car tag**: `#car` in a calendar event. It counts only while there is one car.
 
 **Winter factor**: how much more energy a km takes from November to March: 1.1 until trips in both seasons show the real ratio.
+
+**Charger switch**: the charger's own switch that pauses and resumes charging, such as the Zaptec charging switch. A plug charger has none.
+
+**Charge now**: the Owner's override in Active mode: charge now to a level, the top of the health band unless the Owner says otherwise, until the car reaches it or is unplugged. Then the plan takes over.
+
+**Readiness report**: how the car would have done on its shadow plans over the logged days: the days it would have been ready for each departure, and how much less time it would have spent above the health band. It says the car is ready for Active mode once four weeks are learned.

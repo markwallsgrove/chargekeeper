@@ -5,17 +5,21 @@ import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import io
+import logging
 from statistics import median
 from typing import Any
 import uuid
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import STATE_HOME, STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from . import needs, planner
+from . import active, needs, planner, readiness
+from .active import COMMAND_BUDGET, ChargeNow, Command
 from .chemistry import Chemistry, ChemistrySource
 from .const import (
     CONF_CALENDARS,
@@ -23,17 +27,19 @@ from .const import (
     CONF_CHEMISTRY,
     CONF_CHEMISTRY_SOURCE,
     CONF_ENTITIES,
+    CONF_MODE,
     CONF_NAME,
     CONF_NEEDS,
     CONF_SETTINGS,
     CONF_TAG,
     CONF_TARIFF,
     DOMAIN,
+    Mode,
     Role,
 )
 from .needs import Ignored, Manual, Need, Place
 from .planner import HORIZON, Charge, Comparison, Plan, PlanError, Reason, Situation
-from .recorder import Recorder
+from .recorder import NO_VALUE, Recorder
 from .sessions import HEALTH_SESSIONS, MIN_RISE_PERCENT, ChargeSession, History, usable_capacity_kwh
 from .tariff import RATES_ATTRIBUTE, Slot, Tariff, forecast_slots, scheduled_slots
 from .usage import WEEKDAYS, WINDOW_DAYS, Profile, Trip, profile
@@ -58,6 +64,8 @@ SESSION_FIELDS = (
     "capacity_kwh",
 )
 TRIP_FIELDS = ("left_at", "returned_at", "used_percent", "used_kwh", "km")
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class ChargekeeperError(Exception):
@@ -87,6 +95,7 @@ class Car:
     # The calendars whose tagged events are needs, and the needs the Owner added.
     calendars: tuple[str, ...] = ()
     needs: tuple[Manual, ...] = ()
+    mode: Mode = Mode.PASSIVE
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> Car:
@@ -103,6 +112,7 @@ class Car:
             settings=entry.data.get(CONF_SETTINGS, {}),
             calendars=tuple(entry.data.get(CONF_CALENDARS, ())),
             needs=tuple(Manual.from_json(need) for need in entry.data.get(CONF_NEEDS, ())),
+            mode=Mode(entry.data.get(CONF_MODE, Mode.PASSIVE)),
         )
 
 
@@ -221,6 +231,7 @@ def status(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "usable_capacity_kwh": car.usable_capacity_kwh,
         "chemistry": car.chemistry.value,
         "chemistry_source": car.chemistry_source.value,
+        "mode": car.mode.value,
         "entities": entities,
         "tariff": None if car.tariff is None else car.tariff.to_json(),
         "settings": planner.settings(car.chemistry, car.settings).to_json(),
@@ -555,6 +566,16 @@ def _passive(hass: HomeAssistant, car: Car) -> str:
     return f"Passive mode: Chargekeeper only plans and records each plan. The car still follows {follows}."
 
 
+def _active(hass: HomeAssistant, car: Car) -> str:
+    how = "at the charger" if Role.CHARGER_SWITCH in car.entities else "with the car's charging switch"
+    used = commands_today(hass, car)["used"]
+    return (
+        f"Active mode: Chargekeeper sets the charge limit and starts and stops charging {how}. It only sends the "
+        f"car a command while the car is online, so it never wakes it. {used} of {COMMAND_BUDGET} Tesla commands "
+        "used today."
+    )
+
+
 def plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
     """The car's plan for the next week, and how the shadow plan compared with what the car did."""
     result = current_plan(hass, car)
@@ -563,7 +584,7 @@ def plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
     recent = [c for c in comparisons if c.day > now.date() - timedelta(days=COMPARISON_DAYS)]
     return {
         "car": car.name,
-        "mode": "passive",
+        "mode": car.mode.value,
         "planned_at": _local(result.planned_at),
         "level": result.forecast[0][1],
         "charge_limit": _charge_limit(hass, car),
@@ -577,6 +598,9 @@ def plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "charges": [charge_json(charge) for charge in result.charges],
         "forecast": [{"at": _local(at), "level": round(level, 1)} for at, level in result.forecast],
         "shadow": [comparison_json(comparison) for comparison in recent],
+        "charge_now": charge_now_json(_recorder(hass, car).charge_now),
+        "commands_today": commands_today(hass, car),
+        "readiness": readiness_json(hass, car),
     }
 
 
@@ -584,7 +608,10 @@ def explain_plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
     """Why the car's plan is what it is, step by step: the same text the UI shows."""
     result = current_plan(hass, car)
     steps: list[JsonValueType] = [{"title": step.title, "text": step.text} for step in planner.explain(result)]
-    steps.append({"title": "Passive mode", "text": _passive(hass, car)})
+    if car.mode is Mode.ACTIVE:
+        steps.append({"title": "Active mode", "text": _active(hass, car)})
+    else:
+        steps.append({"title": "Passive mode", "text": _passive(hass, car)})
     return {
         "car": car.name,
         "planned_at": _local(result.planned_at),
@@ -689,3 +716,175 @@ def remove_need(hass: HomeAssistant, car: Car, need_id: str) -> JsonObjectType:
     kept = [need.to_json() for need in car.needs if need.id != need_id]
     hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_NEEDS: kept})
     return {"car": car.name, "removed": need_id}
+
+
+def charge_now_json(charge_now: ChargeNow | None) -> JsonObjectType | None:
+    """The Owner's override, in local time."""
+    if charge_now is None:
+        return None
+    return {"level": round(charge_now.level, 1), "since": _local(charge_now.since)}
+
+
+def commands_today(hass: HomeAssistant, car: Car) -> JsonObjectType:
+    """The Tesla commands Active mode sent today, against the daily budget."""
+    return {"used": _recorder(hass, car).budget.used(dt_util.now().date()), "budget": COMMAND_BUDGET}
+
+
+def readiness_json(hass: HomeAssistant, car: Car) -> JsonObjectType:
+    """How the car would have done on the shadow plan over the logged days, and whether it is ready for Active."""
+    recorder = _recorder(hass, car)
+    chosen = planner.settings(car.chemistry, car.settings)
+    learned = usage_profile(hass, car).days_learned
+    report = readiness.readiness(
+        recorder.levels,
+        recorder.shadow,
+        _history(hass, car).sessions,
+        recorder.usage.trips,
+        reserve_floor=chosen.reserve_floor,
+        band_high=chosen.band_high,
+        tz=dt_util.get_default_time_zone(),
+    )
+    less = report.less_time_above
+    return {
+        "days_learned": learned,
+        "window_days": WINDOW_DAYS,
+        "ready_for_active": learned >= WINDOW_DAYS,
+        "days": report.days,
+        "ready_days": report.ready_days,
+        "hours_above_band": report.hours_above,
+        "planned_hours_above_band": report.planned_hours_above,
+        "less_time_above_band_percent": _rounded(less, 0),
+        "summary": readiness.summary(car.name, learned, WINDOW_DAYS, report, chosen.band_high),
+    }
+
+
+def set_mode(hass: HomeAssistant, car: Car, mode: Mode, *, confirm: bool = False) -> JsonObjectType:
+    """Switch between Passive and Active. Active asks the Owner to confirm first, as it then charges the car."""
+    if mode is Mode.ACTIVE and car.mode is Mode.PASSIVE and not confirm:
+        report = readiness_json(hass, car)
+        anyway = "" if report["ready_for_active"] else " anyway"
+        return {
+            "car": car.name,
+            "mode": car.mode.value,
+            "confirm_needed": True,
+            "question": (
+                f"{report['summary']} In Active mode Chargekeeper changes the charge limit and starts and stops "
+                f"charging. Switch{anyway}?"
+            ),
+        }
+    if mode is not car.mode:
+        entry = hass.config_entries.async_get_known_entry(car.entry_id)
+        hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_MODE: mode.value})
+        if mode is Mode.PASSIVE:
+            _recorder(hass, car).set_charge_now(None)
+            hass.async_create_task(hand_back(hass, car))
+        else:
+            hass.async_create_task(drive(hass, Car.from_entry(entry)))
+    return {"car": car.name, "mode": mode.value, "confirm_needed": False}
+
+
+def charge_now(hass: HomeAssistant, car: Car, level: float | None, *, cancel: bool = False) -> JsonObjectType:
+    """Charge now to a level, by default the top of the health band, until it is reached or the car is unplugged."""
+    if car.mode is not Mode.ACTIVE:
+        raise ChargekeeperError(
+            "passive_mode",
+            f"{car.name} is in Passive mode, so Chargekeeper does not charge it. Switch to Active first.",
+        )
+    recorder = _recorder(hass, car)
+    if cancel:
+        recorder.set_charge_now(None)
+        message = f"Stopped charging now. {car.name} follows its plan again."
+    else:
+        chosen = planner.settings(car.chemistry, car.settings).band_high if level is None else level
+        recorder.set_charge_now(ChargeNow(level=chosen, since=dt_util.now()))
+        message = f"Charging to {chosen:g}% now. The plan takes over when {car.name} reaches it or is unplugged."
+    hass.async_create_task(drive(hass, car))
+    return {"car": car.name, "charge_now": charge_now_json(recorder.charge_now), "message": message}
+
+
+def _reading(hass: HomeAssistant, car: Car) -> active.Reading:
+    def value(role: Role) -> str | None:
+        if role not in car.entities or (state := hass.states.get(car.entities[role])) is None:
+            return None
+        return None if state.state in NO_VALUE else state.state
+
+    def number(role: Role) -> float | None:
+        return None if (found := value(role)) is None else float(found)
+
+    def switch(role: Role) -> bool | None:
+        return None if (found := value(role)) is None else found == STATE_ON
+
+    now = dt_util.now()
+    return active.Reading(
+        now=now,
+        today=now.date(),
+        level=number(Role.LEVEL),
+        plugged_in=value(Role.PLUGGED_IN) == STATE_ON,
+        home=value(Role.LOCATION) == STATE_HOME,
+        online=value(Role.ONLINE) == STATE_ON,
+        limit=number(Role.CHARGE_LIMIT),
+        with_charger=Role.CHARGER_SWITCH in car.entities,
+        charger_on=switch(Role.CHARGER_SWITCH),
+        car_switch_on=switch(Role.CHARGE_SWITCH),
+    )
+
+
+async def _send(hass: HomeAssistant, car: Car, commands: list[Command]) -> None:
+    recorder = _recorder(hass, car)
+    for command in commands:
+        entity_id = car.entities[command.role]
+        if command.role is Role.CHARGE_LIMIT:
+            domain, name, data = "number", "set_value", {"value": command.value}
+        else:
+            domain, name, data = "switch", "turn_on" if command.value else "turn_off", {}
+        try:
+            await hass.services.async_call(domain, name, {"entity_id": entity_id, **data}, blocking=True)
+        except HomeAssistantError as err:
+            # Counted all the same: the budget is for commands sent, not commands that worked.
+            _LOGGER.warning("%s could not %s %s: %s", car.name, name, entity_id, err)
+    recorder.record_commands(recorder.budget)
+
+
+async def drive(hass: HomeAssistant, car: Car) -> None:
+    """In Active mode, bring the car and the charger to the plan. Passive mode never writes to either."""
+    recorder = _recorder(hass, car)
+    async with recorder.driving:
+        # The mode as it is now: the Owner may have switched to Passive since this run was asked for.
+        car = Car.from_entry(hass.config_entries.async_get_known_entry(car.entry_id))
+        if car.mode is not Mode.ACTIVE:
+            return
+        try:
+            result = current_plan(hass, car)
+        except ChargekeeperError:
+            return
+        reading = _reading(hass, car)
+        if active.finished(reading, recorder.charge_now):
+            recorder.set_charge_now(None)
+        sent = active.commands(reading, result.charges, recorder.charge_now, result.settings.band_high, recorder.budget)
+        if sent:
+            # Spent before the commands go out, so a second run cannot send them again.
+            recorder.budget = active.spent(recorder.budget, sent, reading)
+            await _send(hass, car, sent)
+
+
+async def hand_back(hass: HomeAssistant, car: Car) -> None:
+    """On the switch to Passive, let the car charge again if Active mode had paused it. The limit stays as it is."""
+    reading = _reading(hass, car)
+    if not (reading.plugged_in and reading.home):
+        return
+    if reading.with_charger:
+        if reading.charger_on is not False:
+            return
+        sent = [Command(Role.CHARGER_SWITCH, True)]
+    elif (
+        reading.online
+        and reading.car_switch_on is False
+        and _recorder(hass, car).budget.used(reading.today) < COMMAND_BUDGET
+    ):
+        sent = [Command(Role.CHARGE_SWITCH, True)]
+    else:
+        return
+    recorder = _recorder(hass, car)
+    async with recorder.driving:
+        recorder.budget = active.spent(recorder.budget, sent, reading)
+        await _send(hass, car, sent)
