@@ -12,14 +12,15 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import DistanceConverter
 
-from . import sessions, usage
+from . import planner, sessions, usage
 from .const import DOMAIN, Role
+from .planner import Charge, Plan
 from .sessions import POLL_SECONDS, SESSION_ROLES, History, Poll
 from .usage import USAGE_ROLES, Usage
 
 STORAGE_VERSION = 1
 SAVE_DELAY_SECONDS = 10
-STORES = ("sessions", "usage")
+STORES = ("sessions", "usage", "shadow")
 
 NO_VALUE = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN})
 NUMERIC_ROLES = frozenset({Role.LEVEL, Role.ENERGY_ADDED, Role.WALL_ENERGY, Role.ODOMETER})
@@ -57,6 +58,7 @@ class Recorder:
         self._hass = hass
         self._sessions_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "sessions"))
         self._usage_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "usage"))
+        self._shadow_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "shadow"))
         tracked = {*SESSION_ROLES, *USAGE_ROLES}
         self._roles = {entity_id: role for role, entity_id in entities.items() if role in tracked}
         self._pending: dict[Role, str] = {}
@@ -66,6 +68,7 @@ class Recorder:
         self._listeners: list[Callable[[], None]] = []
         self.history = sessions.EMPTY
         self.usage = usage.EMPTY
+        self.shadow: tuple[Charge, ...] = ()
 
     async def async_start(self) -> None:
         """Load what is stored, catch up with the states now, then follow changes and the clock."""
@@ -73,6 +76,8 @@ class Recorder:
             self.history = History.from_json(stored)
         if (stored := await self._usage_store.async_load()) is not None:
             self.usage = Usage.from_json(stored)
+        if (stored := await self._shadow_store.async_load()) is not None:
+            self.shadow = tuple(Charge.from_json(charge) for charge in stored["charges"])
         for entity_id in self._roles:
             if (state := self._hass.states.get(entity_id)) is not None:
                 self._add(entity_id, state)
@@ -91,6 +96,18 @@ class Recorder:
         self._flush()
         await self._sessions_store.async_save(self.history.to_json())
         await self._usage_store.async_save(self.usage.to_json())
+        await self._shadow_store.async_save(self._shadow_json())
+
+    @callback
+    def record_plan(self, latest: Plan) -> None:
+        """Add the latest plan to the shadow log, which Passive mode compares with what the car did."""
+        recorded = planner.shadow(self.shadow, latest)
+        if recorded != self.shadow:
+            self.shadow = recorded
+            self._shadow_store.async_delay_save(self._shadow_json, SAVE_DELAY_SECONDS)
+
+    def _shadow_json(self) -> dict[str, Any]:
+        return {"charges": [charge.to_json() for charge in self.shadow]}
 
     @callback
     def add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:

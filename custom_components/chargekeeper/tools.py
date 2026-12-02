@@ -27,6 +27,7 @@ type Handler = Callable[[HomeAssistant, dict[str, Any]], JsonObjectType]
 
 CAR = p.All(str, p.Length(min=1))
 PRICE = p.All(p.Coerce(float), p.Range(min=0))
+PERCENT = p.All(p.Coerce(float), p.Range(min=0, max=100))
 CLOCK = p.All(str, p.Match(r"^([01][0-9]|2[0-3]):[0-5][0-9]$"))
 
 
@@ -64,6 +65,22 @@ def export_csv(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     if data["records"] == "trips":
         return {"filename": f"{name}-trips.csv", "csv": service.trips_csv(hass, car)}
     return {"filename": f"{name}-charge-sessions.csv", "csv": service.sessions_csv(hass, car)}
+
+
+def get_plan(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """The car's plan for the next week."""
+    return service.plan(hass, service.find_car(hass, data["car"]))
+
+
+def explain_plan(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Why the car's plan is what it is."""
+    return service.explain_plan(hass, service.find_car(hass, data["car"]))
+
+
+def set_settings(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Change the car's planner settings."""
+    changes = {key: value for key, value in data.items() if key not in ("car", "reset")}
+    return service.set_settings(hass, service.find_car(hass, data["car"]), changes, reset=data["reset"])
 
 
 def get_usage(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
@@ -224,6 +241,49 @@ SPECS: tuple[Spec, ...] = (
         schema={p.Required("car", description="Name or car tag"): CAR},
         annotations=READ,
         handler=get_usage,
+    ),
+    Spec(
+        name="get_plan",
+        title="Get charge plan",
+        description=(
+            "The car's charges for the next week, its forecast charge level and the hard limits behind them. "
+            "In Passive mode Chargekeeper only plans: shadow compares each day's planned charges with what the car "
+            "did at home. Times are local; costs are in the tariff's currency."
+        ),
+        schema={p.Required("car", description="Name or car tag"): CAR},
+        annotations=READ,
+        handler=get_plan,
+    ),
+    Spec(
+        name="explain_plan",
+        title="Explain charge plan",
+        description="Why the car's plan is what it is, step by step. The same text the dashboard shows.",
+        schema={p.Required("car", description="Name or car tag"): CAR},
+        annotations=READ,
+        handler=explain_plan,
+    ),
+    Spec(
+        name="set_settings",
+        title="Set planner settings",
+        description=(
+            "Change the hard limits the plan keeps. Each setting left out keeps its value; reset first returns "
+            "every setting to the chemistry's defaults. Keep reserve floor <= band low < band high. The readiness "
+            "margin is the day of use the car stays ready for: a p75, p90 or p95 day."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Optional("reset", default=False, description="Return to the defaults first"): bool,
+            p.Optional("reserve_floor", description="The level never planned below, in %"): PERCENT,
+            p.Optional("band_low", description="Bottom of the health band, in %"): PERCENT,
+            p.Optional("band_high", description="Top of the health band, in %"): PERCENT,
+            p.Optional("readiness_percentile", description="75, 90 or 95"): p.All(p.Coerce(int), p.In([75, 90, 95])),
+            p.Optional("calibration", description="A weekly full charge, for LFP"): bool,
+            p.Optional("ready_before_minutes", description="How long before a need the car is ready"): p.All(
+                p.Coerce(int), p.Range(min=0, max=240)
+            ),
+        },
+        annotations=CHANGE,
+        handler=set_settings,
     ),
 )
 
