@@ -37,7 +37,7 @@ from .const import (
 )
 from .mapping import TESLA_DOMAIN, tesla_entities, tesla_vin, zaptec_entities
 
-CHARGER_ROLES = (Role.WALL_ENERGY, Role.CURRENT_CONTROL)
+CHARGER_ROLES = (Role.WALL_ENERGY, Role.CURRENT_CONTROL, Role.CHARGER_SWITCH)
 
 
 def _entity_field(role: Role, suggested: str | None = None) -> tuple[p.Marker, EntitySelector]:
@@ -53,7 +53,7 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
     """One flow per car."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Start with nothing mapped."""

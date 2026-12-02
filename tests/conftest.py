@@ -27,11 +27,13 @@ TESSI_ENTITIES: dict[Role, str] = {
     Role.CHARGING_STATE: "sensor.driveway_tessi_charging",
     Role.ENERGY_ADDED: "sensor.driveway_tessi_charge_energy_added",
     Role.FAST_CHARGER: "sensor.driveway_tessi_fast_charger_type",
+    Role.ONLINE: "binary_sensor.driveway_tessi_status",
 }
 # Tesla Fleet ships these disabled.
 DISABLED_ROLES = frozenset({Role.ODOMETER, Role.FAST_CHARGER})
 WALL_ENERGY = "sensor.zaptec_go_energy_meter"
 CURRENT_CONTROL = "number.home_available_current"
+CHARGER_SWITCH = "switch.zaptec_go_charging"
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +80,7 @@ def tesla(hass: HomeAssistant) -> Tesla:
 
 @pytest.fixture
 def zaptec(hass: HomeAssistant) -> None:
-    """A Zaptec charger and installation. The Owner disabled the available current."""
+    """A Zaptec charger and installation, with its charging switch. The Owner disabled the available current."""
     entry = MockConfigEntry(domain=ZAPTEC_DOMAIN)
     entry.add_to_hass(hass)
     registry = er.async_get(hass)
@@ -91,6 +93,9 @@ def zaptec(hass: HomeAssistant) -> None:
         "i1_available_current",
         suggested_object_id="home_available_current",
         disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    registry.async_get_or_create(
+        "switch", ZAPTEC_DOMAIN, "c1_charger_operation_mode", suggested_object_id="zaptec_go_charging"
     )
 
 

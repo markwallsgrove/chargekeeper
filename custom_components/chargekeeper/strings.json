@@ -15,11 +15,13 @@
         "data": {
           "device": "Car",
           "wall_energy": "Charger energy meter",
-          "current_control": "Charger current control"
+          "current_control": "Charger current control",
+          "charger_switch": "Charger switch"
         },
         "data_description": {
           "wall_energy": "Energy from the wall, to work out charging losses.",
-          "current_control": "For Zaptec, the installation's available current."
+          "current_control": "For Zaptec, the installation's available current.",
+          "charger_switch": "For Zaptec, the charger's charging switch. Active mode pauses and resumes here, so it never wakes the car."
         }
       },
       "manual": {
@@ -35,7 +37,13 @@
           "current_control": "Current control",
           "charging_state": "Charging state",
           "energy_added": "Energy added",
-          "fast_charger": "Fast charger type"
+          "fast_charger": "Fast charger type",
+          "online": "Car online",
+          "charger_switch": "Charger switch"
+        },
+        "data_description": {
+          "online": "Chargekeeper only sends the car a command while this is on.",
+          "charger_switch": "A charger that can pause and resume. Without one, Active mode uses the car's charging switch."
         }
       },
       "car": {
@@ -84,6 +92,13 @@
         "state": {
           "lfp": "LFP",
           "nmc_nca": "NMC or NCA"
+        }
+      },
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "passive": "Passive",
+          "active": "Active"
         }
       }
     },
@@ -141,6 +156,14 @@
       },
       "next_departure": {
         "name": "Next departure"
+      },
+      "commands_today": {
+        "name": "Tesla commands today",
+        "state_attributes": {
+          "budget": {
+            "name": "Budget"
+          }
+        }
       }
     }
   }

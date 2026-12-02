@@ -21,7 +21,7 @@ from custom_components.chargekeeper.const import (
 )
 from custom_components.chargekeeper.mapping import TESLA_DOMAIN, ZAPTEC_DOMAIN
 
-from .conftest import CURRENT_CONTROL, TESSI_ENTITIES, TESSI_VIN, WALL_ENERGY, Tesla
+from .conftest import CHARGER_SWITCH, CURRENT_CONTROL, TESSI_ENTITIES, TESSI_VIN, WALL_ENERGY, Tesla
 
 ODOMETER = TESSI_ENTITIES[Role.ODOMETER]
 FAST_CHARGER = TESSI_ENTITIES[Role.FAST_CHARGER]
@@ -59,11 +59,17 @@ async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> 
     result = await _start(hass, "tesla")
     assert _suggested(result, Role.WALL_ENERGY) == WALL_ENERGY
     assert _suggested(result, Role.CURRENT_CONTROL) == CURRENT_CONTROL
+    assert _suggested(result, Role.CHARGER_SWITCH) == CHARGER_SWITCH
 
     result = dict(
         await hass.config_entries.flow.async_configure(
             result["flow_id"],
-            {CONF_DEVICE: tesla.device_id, Role.WALL_ENERGY: WALL_ENERGY, Role.CURRENT_CONTROL: CURRENT_CONTROL},
+            {
+                CONF_DEVICE: tesla.device_id,
+                Role.WALL_ENERGY: WALL_ENERGY,
+                Role.CURRENT_CONTROL: CURRENT_CONTROL,
+                Role.CHARGER_SWITCH: CHARGER_SWITCH,
+            },
         )
     )
     assert result["step_id"] == "car"
@@ -88,6 +94,7 @@ async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> 
         **{role.value: entity_id for role, entity_id in TESSI_ENTITIES.items()},
         Role.WALL_ENERGY.value: WALL_ENERGY,
         Role.CURRENT_CONTROL.value: CURRENT_CONTROL,
+        Role.CHARGER_SWITCH.value: CHARGER_SWITCH,
     }
     assert not _disabled(hass, ODOMETER)
     assert not _disabled(hass, FAST_CHARGER)

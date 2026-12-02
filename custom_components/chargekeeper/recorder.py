@@ -5,7 +5,7 @@ It also reads the Owner's watched calendars and looks up event locations on Open
 
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -20,15 +20,16 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import DistanceConverter
 
 from . import planner, sessions, usage
+from .active import Budget, ChargeNow
 from .const import DOMAIN, VERSION, Role
 from .needs import LOOKAHEAD, CalendarEvent, Place
-from .planner import Charge, Plan
+from .planner import SHADOW_DAYS, Charge, Plan
 from .sessions import POLL_SECONDS, SESSION_ROLES, History, Poll
 from .usage import USAGE_ROLES, Usage
 
 STORAGE_VERSION = 1
 SAVE_DELAY_SECONDS = 10
-STORES = ("sessions", "usage", "shadow", "places")
+STORES = ("sessions", "usage", "shadow", "places", "levels", "active")
 
 # Nominatim asks for a User-Agent that names the app and at most one request a second.
 GEOCODE_URL = "https://nominatim.openstreetmap.org/search"
@@ -76,6 +77,9 @@ class Recorder:
         self._usage_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "usage"))
         self._shadow_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "shadow"))
         self._places_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "places"))
+        self._levels_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "levels"))
+        self._active_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "active"))
+        self._level = entities.get(Role.LEVEL)
         tracked = {*SESSION_ROLES, *USAGE_ROLES}
         self._roles = {entity_id: role for role, entity_id in entities.items() if role in tracked}
         self._pending: dict[Role, str] = {}
@@ -83,13 +87,20 @@ class Recorder:
         self._cancel_flush: CALLBACK_TYPE | None = None
         self._unsubscribe: list[CALLBACK_TYPE] = []
         self._listeners: list[Callable[[], None]] = []
+        self._command_listeners: list[Callable[[], None]] = []
         self.history = sessions.EMPTY
         self.usage = usage.EMPTY
         self.shadow: tuple[Charge, ...] = ()
         self.events: tuple[CalendarEvent, ...] = ()
         self.places: dict[str, Place | None] = {}
+        # The level each hour, for the readiness report, and what Active mode keeps between restarts.
+        self.levels: tuple[tuple[datetime, float], ...] = ()
+        self.budget = Budget()
+        self.charge_now: ChargeNow | None = None
         # One lookup at a time, even when refreshes overlap.
         self._geocoding = asyncio.Lock()
+        # Active mode decides and sends one round of commands at a time.
+        self.driving = asyncio.Lock()
 
     async def async_start(self) -> None:
         """Load what is stored, catch up with the states now, then follow changes and the clock."""
@@ -101,6 +112,11 @@ class Recorder:
             self.shadow = tuple(Charge.from_json(charge) for charge in stored["charges"])
         if (stored := await self._places_store.async_load()) is not None:
             self.places = {name: None if place is None else Place(*place) for name, place in stored.items()}
+        if (stored := await self._levels_store.async_load()) is not None:
+            self.levels = tuple((datetime.fromisoformat(at), level) for at, level in stored["levels"])
+        if (stored := await self._active_store.async_load()) is not None:
+            self.budget = Budget.from_json(stored["budget"])
+            self.charge_now = None if stored["charge_now"] is None else ChargeNow.from_json(stored["charge_now"])
         for entity_id in self._roles:
             if (state := self._hass.states.get(entity_id)) is not None:
                 self._add(entity_id, state)
@@ -121,6 +137,8 @@ class Recorder:
         await self._usage_store.async_save(self.usage.to_json())
         await self._shadow_store.async_save(self._shadow_json())
         await self._places_store.async_save(self._places_json())
+        await self._levels_store.async_save(self._levels_json())
+        await self._active_store.async_save(self._active_json())
 
     @callback
     def record_plan(self, latest: Plan) -> None:
@@ -132,6 +150,35 @@ class Recorder:
 
     def _shadow_json(self) -> dict[str, Any]:
         return {"charges": [charge.to_json() for charge in self.shadow]}
+
+    @callback
+    def record_commands(self, budget: Budget) -> None:
+        """Keep the commands Active mode sent, and tell whoever shows them."""
+        self.budget = budget
+        self._active_store.async_delay_save(self._active_json, SAVE_DELAY_SECONDS)
+        for listener in list(self._command_listeners):
+            listener()
+
+    @callback
+    def set_charge_now(self, charge_now: ChargeNow | None) -> None:
+        """Start or end the Owner's override."""
+        self.charge_now = charge_now
+        self._active_store.async_delay_save(self._active_json, SAVE_DELAY_SECONDS)
+
+    @callback
+    def add_command_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        """Call the listener after Active mode sends commands. Returns the unsubscribe."""
+        self._command_listeners.append(listener)
+        return lambda: self._command_listeners.remove(listener)
+
+    def _levels_json(self) -> dict[str, Any]:
+        return {"levels": [[at.isoformat(), level] for at, level in self.levels]}
+
+    def _active_json(self) -> dict[str, Any]:
+        return {
+            "budget": self.budget.to_json(),
+            "charge_now": None if self.charge_now is None else self.charge_now.to_json(),
+        }
 
     def _places_json(self) -> dict[str, Any]:
         return {
@@ -221,8 +268,17 @@ class Recorder:
         self._flush()
 
     @callback
-    def _tick(self, _now: datetime) -> None:
+    def _tick(self, now: datetime) -> None:
+        self._log_level(now)
         self._notify()
+
+    def _log_level(self, now: datetime) -> None:
+        state = None if self._level is None else self._hass.states.get(self._level)
+        if state is None or (value := reading(Role.LEVEL, state)) is None:
+            return
+        since = now - timedelta(days=SHADOW_DAYS)
+        self.levels = (*(logged for logged in self.levels if logged[0] > since), (now, float(value)))
+        self._levels_store.async_delay_save(self._levels_json, SAVE_DELAY_SECONDS)
 
     def _flush(self) -> None:
         if self._cancel_flush is not None:
