@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 import csv
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 import io
 from typing import Any
 
@@ -20,11 +21,13 @@ from .const import (
     CONF_ENTITIES,
     CONF_NAME,
     CONF_TAG,
+    CONF_TARIFF,
     DOMAIN,
     Role,
 )
 from .recorder import Recorder
 from .sessions import HEALTH_SESSIONS, MIN_RISE_PERCENT, ChargeSession, History, usable_capacity_kwh
+from .tariff import RATES_ATTRIBUTE, Slot, Tariff, forecast_slots, scheduled_slots
 from .usage import WEEKDAYS, WINDOW_DAYS, Profile, Trip, profile
 
 # Clearing disabled_by does not bring back an entity whose device or config entry is disabled.
@@ -70,6 +73,7 @@ class Car:
     chemistry: Chemistry
     chemistry_source: ChemistrySource
     entities: Mapping[Role, str]
+    tariff: Tariff | None = None
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> Car:
@@ -82,6 +86,7 @@ class Car:
             chemistry=Chemistry(entry.data[CONF_CHEMISTRY]),
             chemistry_source=ChemistrySource(entry.data[CONF_CHEMISTRY_SOURCE]),
             entities={Role(role): entity_id for role, entity_id in entry.data[CONF_ENTITIES].items()},
+            tariff=None if CONF_TARIFF not in entry.data else Tariff.from_json(entry.data[CONF_TARIFF]),
         )
 
 
@@ -201,6 +206,7 @@ def status(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "chemistry": car.chemistry.value,
         "chemistry_source": car.chemistry_source.value,
         "entities": entities,
+        "tariff": None if car.tariff is None else car.tariff.to_json(),
     }
 
 
@@ -361,3 +367,61 @@ def trips_csv(hass: HomeAssistant, car: Car) -> str:
     for trip in _recorder(hass, car).usage.trips:
         writer.writerow(trip_json(trip, capacity))
     return out.getvalue()
+
+
+PRICE_HOURS = 24
+
+
+def set_tariff(hass: HomeAssistant, car: Car, tariff: Tariff) -> JsonObjectType:
+    """Set the tariff the car charges on."""
+    for entity_id in tariff.price_entities:
+        if hass.states.get(entity_id) is None:
+            raise ChargekeeperError("unknown_entity", f"Home Assistant has no entity {entity_id}.")
+    entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_TARIFF: tariff.to_json()})
+    return prices(hass, Car.from_entry(entry))
+
+
+def price_slots(hass: HomeAssistant, car: Car, start: datetime, end: datetime) -> list[Slot]:
+    """The car's prices from start to end, with no gaps."""
+    if car.tariff is None:
+        raise ChargekeeperError("no_tariff", f"{car.name} has no tariff yet. Set one with set_tariff.")
+    tariff = car.tariff
+    if not tariff.price_entities:
+        return scheduled_slots(tariff, start, end, dt_util.get_default_time_zone())
+    # A plain price sensor states the price now; Chargekeeper assumes it holds until a forecast says otherwise.
+    price = tariff.price
+    rates: list[Mapping[str, Any]] = []
+    for entity_id in tariff.price_entities:
+        if (state := hass.states.get(entity_id)) is None:
+            continue
+        if isinstance(listed := state.attributes.get(RATES_ATTRIBUTE), list):
+            rates += [rate for rate in listed if isinstance(rate, Mapping)]
+            continue
+        try:
+            price = float(state.state)
+        except ValueError:
+            continue
+    return forecast_slots(rates, start, end, price)
+
+
+def slot_json(slot: Slot) -> JsonObjectType:
+    """One price slot in local time."""
+    return {
+        "start": dt_util.as_local(slot.start).isoformat(),
+        "end": dt_util.as_local(slot.end).isoformat(),
+        "price": slot.price,
+    }
+
+
+def prices(hass: HomeAssistant, car: Car) -> JsonObjectType:
+    """The car's tariff and its prices for the next day."""
+    now = dt_util.now()
+    slots = price_slots(hass, car, now, now + timedelta(hours=PRICE_HOURS))
+    return {
+        "car": car.name,
+        "tariff": None if car.tariff is None else car.tariff.to_json(),
+        "unit": "per kWh",
+        "next_hours": PRICE_HOURS,
+        "prices": [slot_json(slot) for slot in slots],
+    }

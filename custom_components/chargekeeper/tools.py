@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import time
 from typing import Any, override
 
 from homeassistant.core import HomeAssistant
@@ -12,6 +13,7 @@ import probatio as p
 from . import service
 from .chemistry import Chemistry
 from .const import DOMAIN
+from .tariff import Preset, TariffError, Window, tariff
 
 PROMPT = (
     "Chargekeeper looks after each car's battery. Name a car by its name or car tag, such as #tessi. "
@@ -24,6 +26,8 @@ CHANGE = ToolAnnotations(destructive=False, idempotent=True, open_world=False)
 type Handler = Callable[[HomeAssistant, dict[str, Any]], JsonObjectType]
 
 CAR = p.All(str, p.Length(min=1))
+PRICE = p.All(p.Coerce(float), p.Range(min=0))
+CLOCK = p.All(str, p.Match(r"^([01][0-9]|2[0-3]):[0-5][0-9]$"))
 
 
 def get_status(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
@@ -65,6 +69,35 @@ def export_csv(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
 def get_usage(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     """How the car is used."""
     return service.usage(hass, service.find_car(hass, data["car"]))
+
+
+def set_tariff(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Set the tariff the car charges on."""
+    car = service.find_car(hass, data["car"])
+    try:
+        chosen = tariff(
+            Preset(data["preset"]),
+            price=data["price"],
+            off_peak_price=data.get("off_peak_price"),
+            windows=[
+                Window(
+                    start=time.fromisoformat(window["start"]),
+                    end=time.fromisoformat(window["end"]),
+                    price=window["price"],
+                )
+                for window in data["windows"]
+            ],
+            price_entities=data["price_entities"],
+            export_price=data["export_price"],
+        )
+    except TariffError as error:
+        raise service.ChargekeeperError("bad_tariff", str(error)) from error
+    return service.set_tariff(hass, car, chosen)
+
+
+def get_prices(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """The car's tariff and the prices of the next day."""
+    return service.prices(hass, service.find_car(hass, data["car"]))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -145,6 +178,40 @@ SPECS: tuple[Spec, ...] = (
         },
         annotations=READ,
         handler=export_csv,
+    ),
+    Spec(
+        name="set_tariff",
+        title="Set tariff",
+        description=(
+            "Set the electricity tariff the car charges on. Prices are per kWh in the Owner's currency. Presets: "
+            "octopus_go (off-peak 00:30-05:30), intelligent_octopus_go (off-peak 23:30-05:30), flat, custom "
+            "(daily windows, local HH:MM, a window may run past midnight) and price_entities (Home Assistant "
+            "entities with a price state or a rates forecast, such as the Octopus Energy rate events). price is "
+            "the price outside every window, or where price entities say nothing. Solar is valued at export_price."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Required("preset", description="Where the prices come from"): p.In([preset.value for preset in Preset]),
+            p.Required("price", description="Price per kWh at other times"): PRICE,
+            p.Optional("off_peak_price", description="Off-peak price per kWh for the Octopus presets"): PRICE,
+            p.Optional("windows", default=[], description="Daily windows for custom"): [
+                {p.Required("start"): CLOCK, p.Required("end"): CLOCK, p.Required("price"): PRICE}
+            ],
+            p.Optional("price_entities", default=[], description="Entity ids for price_entities"): [
+                p.All(str, p.Length(min=1))
+            ],
+            p.Optional("export_price", default=0.0, description="What a kWh exported earns"): PRICE,
+        },
+        annotations=CHANGE,
+        handler=set_tariff,
+    ),
+    Spec(
+        name="get_prices",
+        title="Get prices",
+        description="The car's tariff and the price of each period in the next 24 hours, in local time.",
+        schema={p.Required("car", description="Name or car tag"): CAR},
+        annotations=READ,
+        handler=get_prices,
     ),
     Spec(
         name="get_usage",
