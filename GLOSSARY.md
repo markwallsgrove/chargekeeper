@@ -49,3 +49,7 @@
 **Export price**: what a kWh of solar earns when exported. Charging from solar costs this much.
 
 **Charge block**: one contiguous period of charging at a steady power.
+
+**Ready floor**: the level the car must have at each need: the reserve floor plus the readiness margin, and never below the health band.
+
+**Plan explanation**: why the plan is what it is, in four steps: hard limits, need, rest from grid, charges.

@@ -196,6 +196,8 @@ class Profile:
     """What the last four complete weeks show about the car's use."""
 
     days_learned: int
+    # The use on each complete day in the window, in percent. A day without use is 0.
+    daily_use: Mapping[date, float]
     daily_use_p90_percent: float | None
     daily_use_p90_kwh: float | None
     kwh_per_km: float | None
@@ -207,7 +209,8 @@ class Profile:
 def profile(usage: Usage, now: datetime, capacity_kwh: float) -> Profile:
     """The profile at this moment. now is in the Owner's time zone; today is not complete, so it is left out."""
     days = _complete_days(usage, now.date())
-    p90 = _p90([usage.days.get(day, 0.0) for day in days])
+    daily_use = {day: usage.days.get(day, 0.0) for day in days}
+    p90 = _p90(list(daily_use.values()))
     weekdays = _weekdays(usage, days, now.tzinfo)
     pattern = _pattern(len(days), weekdays)
     window = set(days)
@@ -215,6 +218,7 @@ def profile(usage: Usage, now: datetime, capacity_kwh: float) -> Profile:
     km = sum(trip.km or 0.0 for trip in trips)
     return Profile(
         days_learned=len(days),
+        daily_use=daily_use,
         daily_use_p90_percent=p90,
         daily_use_p90_kwh=None if p90 is None else p90 / 100 * capacity_kwh,
         kwh_per_km=None if not trips else sum(trip.used_percent for trip in trips) / 100 * capacity_kwh / km,

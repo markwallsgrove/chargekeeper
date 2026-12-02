@@ -10,6 +10,7 @@ from homeassistant.helpers.llm import async_register_api
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
+from . import service
 from .chemistry import parse_vin
 from .const import CONF_ENTITIES, DOMAIN
 from .llm import ChargekeeperAPI
@@ -35,6 +36,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry)
     recorder = Recorder(hass, entry.entry_id, Car.from_entry(entry).entities)
     await recorder.async_start()
     entry.runtime_data = recorder
+    # Passive mode: plan again with each change and record the shadow plan.
+    entry.async_on_unload(recorder.add_listener(lambda: service.record_shadow_plan(hass, Car.from_entry(entry))))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
