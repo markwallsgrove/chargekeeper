@@ -3,7 +3,17 @@
 A Home Assistant integration that learns how your EV is used and charged, then plans charging to protect the battery, instead of topping up to 80% every night.
 
 > [!IMPORTANT]
-> Chargekeeper is in its spec phase. There is no code yet. See the [map](https://github.com/markwallsgrove/chargekeeper/issues/1) for the plan.
+> Chargekeeper is early. It adds a car and its tools, but does not plan charging yet. See the [map](https://github.com/markwallsgrove/chargekeeper/issues/1) for the plan.
+
+## Install
+
+1. In HACS, add `https://github.com/markwallsgrove/chargekeeper` as a custom repository of type Integration, then download Chargekeeper. Or copy `custom_components/chargekeeper` into your config folder.
+2. Restart Home Assistant.
+3. Go to Settings → Devices & services → Add integration → Chargekeeper. Add one entry per car.
+
+Pick a Tesla Fleet car and Chargekeeper finds its entities, or map them by hand. It reads the battery chemistry from a Tesla VIN and asks when it cannot tell. It offers to enable entities Home Assistant ships disabled, such as the odometer.
+
+To use the tools from Claude or another assistant, pick the Chargekeeper API in the MCP server or a conversation agent.
 
 ## What it will do
 

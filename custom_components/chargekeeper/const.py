@@ -1,0 +1,47 @@
+"""Names shared across Chargekeeper."""
+
+from enum import StrEnum
+
+DOMAIN = "chargekeeper"
+API_ID = DOMAIN
+API_NAME = "Chargekeeper"
+
+CONF_NAME = "name"
+CONF_TAG = "tag"
+CONF_CAPACITY = "usable_capacity_kwh"
+CONF_CHEMISTRY = "chemistry"
+CONF_CHEMISTRY_SOURCE = "chemistry_source"
+CONF_ENTITIES = "entities"
+CONF_DEVICE = "device"
+CONF_ENABLE = "enable"
+
+MIN_CAPACITY_KWH = 10
+MAX_CAPACITY_KWH = 250
+
+
+class Role(StrEnum):
+    """What a mapped entity tells Chargekeeper or lets it change."""
+
+    LEVEL = "level"
+    CHARGE_LIMIT = "charge_limit"
+    CHARGE_SWITCH = "charge_switch"
+    PLUGGED_IN = "plugged_in"
+    LOCATION = "location"
+    ODOMETER = "odometer"
+    WALL_ENERGY = "wall_energy"
+    CURRENT_CONTROL = "current_control"
+
+
+# Chargekeeper cannot learn or plan without these.
+REQUIRED_ROLES = frozenset({Role.LEVEL, Role.PLUGGED_IN, Role.LOCATION})
+
+ROLE_DOMAINS: dict[Role, list[str]] = {
+    Role.LEVEL: ["sensor"],
+    Role.CHARGE_LIMIT: ["number"],
+    Role.CHARGE_SWITCH: ["switch"],
+    Role.PLUGGED_IN: ["binary_sensor"],
+    Role.LOCATION: ["device_tracker"],
+    Role.ODOMETER: ["sensor"],
+    Role.WALL_ENERGY: ["sensor"],
+    Role.CURRENT_CONTROL: ["number"],
+}

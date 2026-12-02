@@ -1,0 +1,88 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a car",
+        "description": "Chargekeeper reads the car's entities and never wakes the car.",
+        "menu_options": {
+          "tesla": "Pick a Tesla Fleet car",
+          "manual": "Map the entities by hand"
+        }
+      },
+      "tesla": {
+        "title": "Tesla Fleet car",
+        "description": "Chargekeeper finds the car's entities from its device. Pick the charger's entities too, if you have them.",
+        "data": {
+          "device": "Car",
+          "wall_energy": "Charger energy meter",
+          "current_control": "Charger current control"
+        },
+        "data_description": {
+          "wall_energy": "Energy from the wall, to work out charging losses.",
+          "current_control": "For Zaptec, the installation's available current."
+        }
+      },
+      "manual": {
+        "title": "Map the car's entities",
+        "data": {
+          "level": "Charge level",
+          "charge_limit": "Charge limit",
+          "charge_switch": "Charging switch",
+          "plugged_in": "Plugged in",
+          "location": "Location",
+          "odometer": "Odometer",
+          "wall_energy": "Charger energy meter",
+          "current_control": "Current control"
+        }
+      },
+      "car": {
+        "title": "About the car",
+        "description": "The name gives the car tag you use in calendar events, such as #tessi.",
+        "data": {
+          "name": "Name",
+          "usable_capacity_kwh": "Usable capacity",
+          "chemistry": "Battery chemistry"
+        },
+        "data_description": {
+          "chemistry": "LFP cars rest higher and need a weekly charge to 100%. Change it later from the car's device."
+        }
+      },
+      "enable": {
+        "title": "Enable disabled entities",
+        "description": "Home Assistant has disabled these entities, so they have no state:\n{entities}\n\nChargekeeper needs them to learn how the car is used.",
+        "data": {
+          "enable": "Enable them"
+        }
+      }
+    },
+    "error": {
+      "not_a_car": "This device is not a Tesla Fleet vehicle.",
+      "missing_entities": "Tesla Fleet has not registered this car's charge level, plugged-in or location entity.",
+      "name_empty": "Give the car a name with letters or numbers.",
+      "tag_taken": "Another car already has this car tag. Pick another name.",
+      "entity_reused": "Pick a different entity for each role."
+    },
+    "abort": {
+      "already_configured": "This car is already set up."
+    }
+  },
+  "selector": {
+    "chemistry": {
+      "options": {
+        "lfp": "LFP (lithium iron phosphate)",
+        "nmc_nca": "NMC or NCA (nickel)"
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "chemistry": {
+        "name": "Battery chemistry",
+        "state": {
+          "lfp": "LFP",
+          "nmc_nca": "NMC or NCA"
+        }
+      }
+    }
+  }
+}
