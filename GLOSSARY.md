@@ -1,0 +1,31 @@
+# Glossary
+
+**Owner**: the person whose car Chargekeeper looks after.
+
+**Car**: one EV, set up as its own config entry with its own settings, history and car tag.
+
+**Passive mode**: Chargekeeper advises and records shadow plans but never controls charging. The default.
+
+**Active mode**: Chargekeeper controls charging to follow the plan.
+
+**Shadow plan**: the plan Chargekeeper would have followed in Passive mode, kept to compare with what happened.
+
+**Charge session**: one continuous period of charging, at home or away.
+
+**Health band**: the range of charge level the car rests in when nothing is due.
+
+**Reserve floor**: the charge level the car must never be planned to fall below.
+
+**Readiness margin**: the extra charge kept for an ordinary day's driving, taken from past use (p90 day by default).
+
+**Calibration charge**: a regular charge to 100% so the car can measure its charge level accurately. Used for LFP.
+
+**Need**: a charge level the car must reach by a time, from a calendar event, the Owner or a learned departure.
+
+**Car tag**: the text in a calendar event that marks it as a need for one car, such as `#tessi 80%`.
+
+**State of health**: usable capacity now as a share of usable capacity when new.
+
+**Command budget**: the most commands Chargekeeper may send to the car in a day.
+
+**Current control**: the entity Chargekeeper changes to set the charging current, on the car or the charger.
