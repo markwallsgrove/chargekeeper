@@ -43,6 +43,22 @@ def set_chemistry(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     return service.set_chemistry(hass, service.find_car(hass, data["car"]), Chemistry(data["chemistry"]))
 
 
+def list_sessions(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """The car's recent charge sessions."""
+    return service.list_sessions(hass, service.find_car(hass, data["car"]), data["limit"])
+
+
+def get_health(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """The car's usable capacity and state of health."""
+    return service.health(hass, service.find_car(hass, data["car"]))
+
+
+def export_csv(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Every charge session the car has, as CSV."""
+    car = service.find_car(hass, data["car"])
+    return {"filename": f"{car.tag.removeprefix('#')}-charge-sessions.csv", "csv": service.sessions_csv(hass, car)}
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Spec:
     """What a tool is called, what it takes and what it does."""
@@ -79,6 +95,42 @@ SPECS: tuple[Spec, ...] = (
         schema={p.Required("car", description="Name or car tag"): CAR, p.Required("chemistry"): p.In(list(Chemistry))},
         annotations=CHANGE,
         handler=set_chemistry,
+    ),
+    Spec(
+        name="list_sessions",
+        title="List charge sessions",
+        description=(
+            "The car's recent charge sessions, newest first, and the one in progress. Wall energy and efficiency "
+            "are only known at home, once the charger's meter reports after the session. A capacity needs a rise "
+            "of at least 10%."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Optional("limit", default=service.DEFAULT_SESSIONS, description="How many sessions"): p.All(
+                int, p.Range(min=1)
+            ),
+        },
+        annotations=READ,
+        handler=list_sessions,
+    ),
+    Spec(
+        name="get_health",
+        title="Get battery health",
+        description=(
+            "The usable capacity recent charge sessions show (their median), and the state of health: "
+            "that capacity as a share of the capacity when new."
+        ),
+        schema={p.Required("car", description="Name or car tag"): CAR},
+        annotations=READ,
+        handler=get_health,
+    ),
+    Spec(
+        name="export_csv",
+        title="Export charge sessions",
+        description="Every charge session the car has, oldest first, as CSV text with a file name to save it as.",
+        schema={p.Required("car", description="Name or car tag"): CAR},
+        annotations=READ,
+        handler=export_csv,
     ),
 )
 

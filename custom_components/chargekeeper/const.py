@@ -30,6 +30,9 @@ class Role(StrEnum):
     ODOMETER = "odometer"
     WALL_ENERGY = "wall_energy"
     CURRENT_CONTROL = "current_control"
+    CHARGING_STATE = "charging_state"
+    ENERGY_ADDED = "energy_added"
+    FAST_CHARGER = "fast_charger"
 
 
 # Chargekeeper cannot learn or plan without these.
@@ -44,4 +47,7 @@ ROLE_DOMAINS: dict[Role, list[str]] = {
     Role.ODOMETER: ["sensor"],
     Role.WALL_ENERGY: ["sensor"],
     Role.CURRENT_CONTROL: ["number"],
+    Role.CHARGING_STATE: ["sensor"],
+    Role.ENERGY_ADDED: ["sensor"],
+    Role.FAST_CHARGER: ["sensor"],
 }
