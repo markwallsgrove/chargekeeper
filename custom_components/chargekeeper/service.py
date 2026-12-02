@@ -594,13 +594,14 @@ def explain_plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
 
 
 def _context(hass: HomeAssistant, car: Car) -> needs.Context:
+    chosen = planner.settings(car.chemistry, car.settings)
     return needs.Context(
         now=dt_util.now(),
         tz=dt_util.get_default_time_zone(),
         tag=car.tag,
         only_car=len(cars(hass)) == 1,
-        ready_before=planner.settings(car.chemistry, car.settings).ready_before,
-        reserve_floor=planner.settings(car.chemistry, car.settings).reserve_floor,
+        ready_before=chosen.ready_before,
+        reserve_floor=chosen.reserve_floor,
         capacity_kwh=_capacity_kwh(hass, car),
         learned=usage_profile(hass, car).season_kwh_per_km,
         home=Place(hass.config.latitude, hass.config.longitude),

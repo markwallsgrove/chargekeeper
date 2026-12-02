@@ -88,6 +88,8 @@ class Recorder:
         self.shadow: tuple[Charge, ...] = ()
         self.events: tuple[CalendarEvent, ...] = ()
         self.places: dict[str, Place | None] = {}
+        # One lookup at a time, even when refreshes overlap.
+        self._geocoding = asyncio.Lock()
 
     async def async_start(self) -> None:
         """Load what is stored, catch up with the states now, then follow changes and the clock."""
@@ -165,6 +167,10 @@ class Recorder:
         self._notify()
 
     async def _geocode(self, locations: set[str]) -> None:
+        async with self._geocoding:
+            await self._geocode_new(locations)
+
+    async def _geocode_new(self, locations: set[str]) -> None:
         new = sorted(locations - self.places.keys())
         session = async_get_clientsession(self._hass)
         for index, location in enumerate(new):
