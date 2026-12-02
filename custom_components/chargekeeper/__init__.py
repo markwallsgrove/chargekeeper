@@ -14,7 +14,7 @@ from .chemistry import parse_vin
 from .const import CONF_ENTITIES, DOMAIN
 from .llm import ChargekeeperAPI
 from .mapping import tesla_entities
-from .recorder import STORAGE_VERSION, Recorder, store_key
+from .recorder import STORAGE_VERSION, STORES, Recorder, store_key
 from .service import Car
 
 PLATFORMS: list[Platform] = [Platform.SELECT, Platform.SENSOR]
@@ -47,8 +47,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry) -> None:
-    """Forget the car's history with the car."""
-    await Store[dict[str, Any]](hass, STORAGE_VERSION, store_key(entry.entry_id)).async_remove()
+    """Forget the car's history and use with the car."""
+    for name in STORES:
+        await Store[dict[str, Any]](hass, STORAGE_VERSION, store_key(entry.entry_id, name)).async_remove()
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

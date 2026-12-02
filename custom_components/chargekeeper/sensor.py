@@ -1,30 +1,44 @@
-"""The car's usable capacity and state of health, from its recent charge sessions."""
+"""What Chargekeeper learns about the car: its health from charge sessions, and its use."""
+
+from datetime import datetime
+from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfEnergy
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfEnergyDistance, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import service
 from .const import DOMAIN
 from .recorder import Recorder
 from .service import Car
 from .sessions import usable_capacity_kwh
+from .usage import WEEKDAYS, Pattern, Profile
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry[Recorder], async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    """Add the car's health sensors."""
-    async_add_entities([UsableCapacitySensor(entry), StateOfHealthSensor(entry)])
+    """Add the car's health and usage sensors."""
+    async_add_entities(
+        [
+            UsableCapacitySensor(entry),
+            StateOfHealthSensor(entry),
+            DaysLearnedSensor(entry),
+            DailyUseSensor(entry),
+            EnergyPerDistanceSensor(entry),
+            UsagePatternSensor(entry),
+            NextDepartureSensor(entry),
+        ]
+    )
 
 
-class HealthSensor(SensorEntity):
-    """A sensor that changes when a charge session ends."""
+class RecorderSensor(SensorEntity):
+    """A sensor that changes after each poll the recorder steps, and each hour."""
 
     _attr_has_entity_name = True
-    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, entry: ConfigEntry[Recorder], key: str) -> None:
         """Belong to the car's device."""
@@ -36,6 +50,12 @@ class HealthSensor(SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Follow the recorder."""
         self.async_on_remove(self._entry.runtime_data.add_listener(self.async_write_ha_state))
+
+
+class HealthSensor(RecorderSensor):
+    """A sensor from the car's charge sessions."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
     def _capacity_kwh(self) -> float | None:
@@ -76,3 +96,108 @@ class StateOfHealthSensor(HealthSensor):
         if capacity is None:
             return None
         return capacity / Car.from_entry(self._entry).usable_capacity_kwh * 100
+
+
+class UsageSensor(RecorderSensor):
+    """A sensor from the car's use in the last four complete weeks."""
+
+    @property
+    def _profile(self) -> Profile:
+        return service.usage_profile(self.hass, Car.from_entry(self._entry))
+
+
+class DaysLearnedSensor(UsageSensor):
+    """How many of the last 28 days Chargekeeper has seen in full."""
+
+    _attr_native_unit_of_measurement = UnitOfTime.DAYS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: ConfigEntry[Recorder]) -> None:
+        """The days learned sensor."""
+        super().__init__(entry, "days_learned")
+
+    @property
+    def native_value(self) -> int:
+        """Zero on the first day."""
+        return self._profile.days_learned
+
+
+class DailyUseSensor(UsageSensor):
+    """The level a p90 day uses: nine days in ten use less."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, entry: ConfigEntry[Recorder]) -> None:
+        """The p90 daily use sensor."""
+        super().__init__(entry, "daily_use")
+
+    @property
+    def native_value(self) -> float | None:
+        """Unknown until a day is complete."""
+        return self._profile.daily_use_p90_percent
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The same use in kWh."""
+        kwh = self._profile.daily_use_p90_kwh
+        return {"energy_kwh": None if kwh is None else round(kwh, 1)}
+
+
+class EnergyPerDistanceSensor(UsageSensor):
+    """Energy the car uses per distance on trips, from the odometer."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY_DISTANCE
+    _attr_native_unit_of_measurement = UnitOfEnergyDistance.KILO_WATT_HOUR_PER_100_KM
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, entry: ConfigEntry[Recorder]) -> None:
+        """The energy per distance sensor."""
+        super().__init__(entry, "energy_per_distance")
+
+    @property
+    def native_value(self) -> float | None:
+        """Unknown until a trip with the odometer enabled ends."""
+        kwh_per_km = self._profile.kwh_per_km
+        return None if kwh_per_km is None else kwh_per_km * 100
+
+
+class UsagePatternSensor(UsageSensor):
+    """Whether the car leaves at regular times, like a commuter's, or irregularly."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, entry: ConfigEntry[Recorder]) -> None:
+        """The usage pattern sensor."""
+        super().__init__(entry, "usage_pattern")
+        self._attr_options = list(Pattern)
+
+    @property
+    def native_value(self) -> str:
+        """Learning until 21 days are complete."""
+        return self._profile.pattern.value
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The usual departure time of each weekday, or None when the car does not leave regularly then."""
+        return {
+            name: None if not weekday.regular or weekday.usual is None else weekday.usual.strftime("%H:%M")
+            for name, weekday in zip(WEEKDAYS, self._profile.weekdays, strict=True)
+        }
+
+
+class NextDepartureSensor(UsageSensor):
+    """When a commuter's car usually leaves next."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, entry: ConfigEntry[Recorder]) -> None:
+        """The next departure sensor."""
+        super().__init__(entry, "next_departure")
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Unknown unless the car is used like a commuter's."""
+        return self._profile.next_departure

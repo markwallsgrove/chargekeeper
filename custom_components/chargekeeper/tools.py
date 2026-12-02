@@ -54,9 +54,17 @@ def get_health(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
 
 
 def export_csv(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
-    """Every charge session the car has, as CSV."""
+    """The car's charge sessions or trips, as CSV."""
     car = service.find_car(hass, data["car"])
-    return {"filename": f"{car.tag.removeprefix('#')}-charge-sessions.csv", "csv": service.sessions_csv(hass, car)}
+    name = car.tag.removeprefix("#")
+    if data["records"] == "trips":
+        return {"filename": f"{name}-trips.csv", "csv": service.trips_csv(hass, car)}
+    return {"filename": f"{name}-charge-sessions.csv", "csv": service.sessions_csv(hass, car)}
+
+
+def get_usage(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """How the car is used."""
+    return service.usage(hass, service.find_car(hass, data["car"]))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -126,11 +134,29 @@ SPECS: tuple[Spec, ...] = (
     ),
     Spec(
         name="export_csv",
-        title="Export charge sessions",
-        description="Every charge session the car has, oldest first, as CSV text with a file name to save it as.",
-        schema={p.Required("car", description="Name or car tag"): CAR},
+        title="Export records as CSV",
+        description=(
+            "The car's records as CSV text with a file name to save it as, oldest first: every charge session, "
+            "or the trips of the last four weeks."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Optional("records", default="sessions", description="Which records"): p.In(["sessions", "trips"]),
+        },
         annotations=READ,
         handler=export_csv,
+    ),
+    Spec(
+        name="get_usage",
+        title="Get car usage",
+        description=(
+            "What the last four complete weeks show: days learned, the p90 day's use, energy per km (needs the "
+            "odometer), usual departure times by weekday, and whether the car is used like a commuter's or "
+            "irregularly. Learning until 21 days are complete."
+        ),
+        schema={p.Required("car", description="Name or car tag"): CAR},
+        annotations=READ,
+        handler=get_usage,
     ),
 )
 

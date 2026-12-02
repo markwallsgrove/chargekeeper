@@ -29,3 +29,15 @@
 **Command budget**: the most commands Chargekeeper may send to the car in a day.
 
 **Current control**: the entity Chargekeeper changes to set the charging current, on the car or the charger.
+
+**Trip**: one usage period: the car away from home, from departure to return.
+
+**Departure**: the car leaving home.
+
+**Daily use**: how much charge level the car loses in one local day, driving and standby together. The p90 day is the day that nine days in ten use less than.
+
+**Days learned**: how many complete days of the last four weeks Chargekeeper has seen.
+
+**Commuter**: a usage pattern where the car leaves at a regular time on at least three weekdays.
+
+**Irregular use**: a usage pattern with fewer than three regular weekdays.

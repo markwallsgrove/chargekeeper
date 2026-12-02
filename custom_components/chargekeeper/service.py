@@ -9,7 +9,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import slugify
+from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.json import JsonObjectType
 
 from .chemistry import Chemistry, ChemistrySource
@@ -25,6 +25,7 @@ from .const import (
 )
 from .recorder import Recorder
 from .sessions import HEALTH_SESSIONS, MIN_RISE_PERCENT, ChargeSession, History, usable_capacity_kwh
+from .usage import WEEKDAYS, WINDOW_DAYS, Profile, Trip, profile
 
 # Clearing disabled_by does not bring back an entity whose device or config entry is disabled.
 DISABLED_WITH_PARENT = frozenset({er.RegistryEntryDisabler.DEVICE, er.RegistryEntryDisabler.CONFIG_ENTRY})
@@ -45,6 +46,7 @@ SESSION_FIELDS = (
     "efficiency",
     "capacity_kwh",
 )
+TRIP_FIELDS = ("left_at", "returned_at", "used_percent", "used_kwh", "km")
 
 
 class ChargekeeperError(Exception):
@@ -231,9 +233,18 @@ def set_chemistry(hass: HomeAssistant, car: Car, chemistry: Chemistry) -> JsonOb
     return status(hass, Car.from_entry(entry))
 
 
-def _history(hass: HomeAssistant, car: Car) -> History:
+def _recorder(hass: HomeAssistant, car: Car) -> Recorder:
     recorder: Recorder = hass.config_entries.async_get_known_entry(car.entry_id).runtime_data
-    return recorder.history
+    return recorder
+
+
+def _history(hass: HomeAssistant, car: Car) -> History:
+    return _recorder(hass, car).history
+
+
+def _capacity_kwh(hass: HomeAssistant, car: Car) -> float:
+    """The usable capacity the car's sessions show, or the capacity when new until they show one."""
+    return usable_capacity_kwh(_history(hass, car).sessions) or car.usable_capacity_kwh
 
 
 def _rounded(value: float | None, digits: int) -> float | None:
@@ -295,4 +306,58 @@ def sessions_csv(hass: HomeAssistant, car: Car) -> str:
     writer.writeheader()
     for session in _history(hass, car).sessions:
         writer.writerow(session_json(session))
+    return out.getvalue()
+
+
+def usage_profile(hass: HomeAssistant, car: Car) -> Profile:
+    """What the last four complete weeks show about the car's use."""
+    return profile(_recorder(hass, car).usage, dt_util.now(), _capacity_kwh(hass, car))
+
+
+def usage(hass: HomeAssistant, car: Car) -> JsonObjectType:
+    """How the car is used: daily use, energy per km, departures by weekday and whether they are regular."""
+    learned = usage_profile(hass, car)
+    away = _recorder(hass, car).usage.away
+    return {
+        "car": car.name,
+        "days_learned": learned.days_learned,
+        "window_days": WINDOW_DAYS,
+        "pattern": learned.pattern.value,
+        "daily_use_p90_percent": _rounded(learned.daily_use_p90_percent, 1),
+        "daily_use_p90_kwh": _rounded(learned.daily_use_p90_kwh, 1),
+        "kwh_per_km": _rounded(learned.kwh_per_km, 3),
+        "next_departure": None if learned.next_departure is None else learned.next_departure.isoformat(),
+        "away_since": None if away is None else dt_util.as_local(away.left_at).isoformat(),
+        "departures": {
+            name: {
+                "usual": None if weekday.usual is None else weekday.usual.strftime("%H:%M"),
+                "departed_on": weekday.departures,
+                "days": weekday.days,
+                "spread_minutes": _rounded(weekday.spread_minutes, 0),
+                "regular": weekday.regular,
+            }
+            for name, weekday in zip(WEEKDAYS, learned.weekdays, strict=True)
+        },
+    }
+
+
+def trip_json(trip: Trip, capacity_kwh: float) -> JsonObjectType:
+    """One trip as the Owner sees it, in local time."""
+    return {
+        "left_at": dt_util.as_local(trip.left_at).isoformat(),
+        "returned_at": dt_util.as_local(trip.returned_at).isoformat(),
+        "used_percent": _rounded(trip.used_percent, 1),
+        "used_kwh": _rounded(trip.used_percent / 100 * capacity_kwh, 2),
+        "km": _rounded(trip.km, 1),
+    }
+
+
+def trips_csv(hass: HomeAssistant, car: Car) -> str:
+    """The car's trips in the last four weeks, oldest first, as CSV."""
+    capacity = _capacity_kwh(hass, car)
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=TRIP_FIELDS, lineterminator="\n")
+    writer.writeheader()
+    for trip in _recorder(hass, car).usage.trips:
+        writer.writerow(trip_json(trip, capacity))
     return out.getvalue()
