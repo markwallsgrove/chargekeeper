@@ -67,3 +67,11 @@
 **Charge now**: the Owner's override in Active mode: charge now to a level, the top of the health band unless the Owner says otherwise, until the car reaches it or is unplugged. Then the plan takes over.
 
 **Readiness report**: how the car would have done on its shadow plans over the logged days: the days it would have been ready for each departure, and how much less time it would have spent above the health band. It says the car is ready for Active mode once four weeks are learned.
+
+**Notification**: a message to the Owner through a Home Assistant notify service: plug in before a charge, an ambiguous car tag, two cars needing one charger at once, or the car ready for Active mode. Each goes once.
+
+**Plug-in reminder**: the notification sent when the car is home and unplugged and its next charge starts within 3 hours.
+
+**Not driving**: the Owner says the car will not drive for one need, so the plan leaves out that need and its charge.
+
+**Snooze**: send a notification again an hour later, if it still holds then.

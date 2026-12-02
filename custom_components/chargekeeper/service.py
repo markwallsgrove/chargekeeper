@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from . import active, needs, planner, readiness
+from . import active, needs, notify, planner, readiness
 from .active import COMMAND_BUDGET, ChargeNow, Command
 from .chemistry import Chemistry, ChemistrySource
 from .const import (
@@ -30,6 +30,7 @@ from .const import (
     CONF_MODE,
     CONF_NAME,
     CONF_NEEDS,
+    CONF_NOTIFY,
     CONF_SETTINGS,
     CONF_TAG,
     CONF_TARIFF,
@@ -38,6 +39,7 @@ from .const import (
     Role,
 )
 from .needs import Ignored, Manual, Need, Place
+from .notify import Action, Button, Notice, Sent
 from .planner import HORIZON, Charge, Comparison, Plan, PlanError, Reason, Situation
 from .recorder import NO_VALUE, Recorder
 from .sessions import HEALTH_SESSIONS, MIN_RISE_PERCENT, ChargeSession, History, usable_capacity_kwh
@@ -96,6 +98,8 @@ class Car:
     calendars: tuple[str, ...] = ()
     needs: tuple[Manual, ...] = ()
     mode: Mode = Mode.PASSIVE
+    # The notify service that tells the Owner, such as notify.mobile_app_pixel. None sends nothing.
+    notify: str | None = None
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> Car:
@@ -113,6 +117,7 @@ class Car:
             calendars=tuple(entry.data.get(CONF_CALENDARS, ())),
             needs=tuple(Manual.from_json(need) for need in entry.data.get(CONF_NEEDS, ())),
             mode=Mode(entry.data.get(CONF_MODE, Mode.PASSIVE)),
+            notify=entry.data.get(CONF_NOTIFY),
         )
 
 
@@ -232,6 +237,7 @@ def status(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "chemistry": car.chemistry.value,
         "chemistry_source": car.chemistry_source.value,
         "mode": car.mode.value,
+        "notify": car.notify,
         "entities": entities,
         "tariff": None if car.tariff is None else car.tariff.to_json(),
         "settings": planner.settings(car.chemistry, car.settings).to_json(),
@@ -507,9 +513,10 @@ def current_plan(hass: HomeAssistant, car: Car) -> Plan:
         last_full=planner.last_full(sessions),
         slots=None if car.tariff is None else price_slots(hass, car, now, now + HORIZON + timedelta(days=1)),
         events=[
-            planner.Need(ready_by=need.ready_by, level=need.level, reason=Reason.EVENT, label=need.label)
+            planner.Need(ready_by=need.ready_by, level=need.level, reason=Reason.EVENT, label=need.label, key=need.id)
             for need in event_needs(hass, car)[0]
         ],
+        skipped=frozenset(_skipped(hass, car)),
     )
     result = planner.plan(situation)
     _recorder(hass, car).record_plan(result)
@@ -538,6 +545,7 @@ def charge_json(charge: Charge) -> JsonObjectType:
         "energy_kwh": round(charge.energy_kwh, 2),
         "cost": _rounded(charge.cost, 2),
         "for": charge.label,
+        "need": charge.need,
         "short": charge.short,
     }
 
@@ -595,6 +603,8 @@ def plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "calibration_due": _local(result.calibration_due),
         "calibration_replaced_by": None if (by := result.calibration_replaced_by) is None else by.label,
         "unit": "per kWh",
+        "needs": [planned_need_json(need) for need in result.needs],
+        "skipped": [*sorted(_skipped(hass, car))],
         "charges": [charge_json(charge) for charge in result.charges],
         "forecast": [{"at": _local(at), "level": round(level, 1)} for at, level in result.forecast],
         "shadow": [comparison_json(comparison) for comparison in recent],
@@ -617,6 +627,17 @@ def explain_plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "planned_at": _local(result.planned_at),
         "replans": "when the prices, the charge level, the car's use or the hour change",
         "steps": steps,
+    }
+
+
+def planned_need_json(need: planner.Need) -> JsonObjectType:
+    """One need the plan meets, with the key that skips it."""
+    return {
+        "key": need.key,
+        "reason": need.reason.value,
+        "label": need.label,
+        "ready_by": _local(need.ready_by),
+        "level": round(need.level, 1),
     }
 
 
@@ -730,11 +751,10 @@ def commands_today(hass: HomeAssistant, car: Car) -> JsonObjectType:
     return {"used": _recorder(hass, car).budget.used(dt_util.now().date()), "budget": COMMAND_BUDGET}
 
 
-def readiness_json(hass: HomeAssistant, car: Car) -> JsonObjectType:
-    """How the car would have done on the shadow plan over the logged days, and whether it is ready for Active."""
+def _readiness(hass: HomeAssistant, car: Car) -> tuple[int, readiness.Readiness, float]:
+    """The days learned, the readiness report and the top of the health band."""
     recorder = _recorder(hass, car)
     chosen = planner.settings(car.chemistry, car.settings)
-    learned = usage_profile(hass, car).days_learned
     report = readiness.readiness(
         recorder.levels,
         recorder.shadow,
@@ -744,7 +764,12 @@ def readiness_json(hass: HomeAssistant, car: Car) -> JsonObjectType:
         band_high=chosen.band_high,
         tz=dt_util.get_default_time_zone(),
     )
-    less = report.less_time_above
+    return usage_profile(hass, car).days_learned, report, chosen.band_high
+
+
+def readiness_json(hass: HomeAssistant, car: Car) -> JsonObjectType:
+    """How the car would have done on the shadow plan over the logged days, and whether it is ready for Active."""
+    learned, report, band_high = _readiness(hass, car)
     return {
         "days_learned": learned,
         "window_days": WINDOW_DAYS,
@@ -753,8 +778,8 @@ def readiness_json(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "ready_days": report.ready_days,
         "hours_above_band": report.hours_above,
         "planned_hours_above_band": report.planned_hours_above,
-        "less_time_above_band_percent": _rounded(less, 0),
-        "summary": readiness.summary(car.name, learned, WINDOW_DAYS, report, chosen.band_high),
+        "less_time_above_band_percent": _rounded(report.less_time_above, 0),
+        "summary": readiness.summary(car.name, learned, WINDOW_DAYS, report, band_high),
     }
 
 
@@ -888,3 +913,151 @@ async def hand_back(hass: HomeAssistant, car: Car) -> None:
     async with recorder.driving:
         recorder.budget = active.spent(recorder.budget, sent, reading)
         await _send(hass, car, sent)
+
+
+def _skipped(hass: HomeAssistant, car: Car) -> dict[str, datetime]:
+    """The needs the Owner said the car will not drive for, until they pass."""
+    now = dt_util.now()
+    return {key: until for key, until in _recorder(hass, car).skipped.items() if until > now}
+
+
+def set_notify(hass: HomeAssistant, car: Car, service: str | None) -> JsonObjectType:
+    """Tell the Owner through this notify service, such as notify.mobile_app_pixel. None stops notifications."""
+    if service is not None:
+        name = service.removeprefix("notify.")
+        if not hass.services.has_service("notify", name):
+            raise ChargekeeperError("unknown_notify", f"No notify service is called notify.{name}.")
+        service = f"notify.{name}"
+    entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    data = {key: value for key, value in entry.data.items() if key != CONF_NOTIFY}
+    hass.config_entries.async_update_entry(entry, data=data if service is None else {**data, CONF_NOTIFY: service})
+    return {"car": car.name, "notify": service}
+
+
+def notices(hass: HomeAssistant, car: Car) -> list[Notice]:
+    """What the Owner should hear about now, sent or not."""
+    now, tz = dt_util.now(), dt_util.get_default_time_zone()
+    found: list[Notice] = []
+    try:
+        result = current_plan(hass, car)
+    except ChargekeeperError:
+        result = None
+    if result is not None:
+        reading = _reading(hass, car)
+        reminder = notify.plug_in(
+            car.name,
+            result.charges,
+            level=result.forecast[0][1],
+            plugged_in=reading.plugged_in,
+            home=reading.home,
+            now=now,
+            tz=tz,
+        )
+        found.extend([] if reminder is None else [reminder])
+        found.extend(_conflicts(hass, car, result, now))
+    if not any(_told_by(other, car) for other in cars(hass)):
+        found.extend(notify.ambiguous(event_needs(hass, car)[1], [other.tag for other in cars(hass)], tz))
+    learned, report, band_high = _readiness(hass, car)
+    if car.mode is Mode.PASSIVE and learned >= WINDOW_DAYS:
+        found.append(notify.ready(car.name, readiness.outcome(learned, report, band_high)))
+    return found
+
+
+def _conflicts(hass: HomeAssistant, car: Car, result: Plan, now: datetime) -> list[Notice]:
+    """Each car on the same charger whose plan charges at the same time."""
+    chargers = {car.entities[role] for role in (Role.CHARGER_SWITCH, Role.WALL_ENERGY) if role in car.entities}
+    found = []
+    for other in cars(hass):
+        shares = chargers & {other.entities.get(Role.CHARGER_SWITCH), other.entities.get(Role.WALL_ENERGY)}
+        if other.entry_id == car.entry_id or not shares or _told_by(other, car):
+            continue
+        try:
+            theirs = current_plan(hass, other).charges
+        except ChargekeeperError:
+            continue
+        if (notice := notify.conflict(car.name, other.name, result.charges, theirs, now=now, tz=result.tz)) is not None:
+            found.append(notice)
+    return found
+
+
+def _told_by(other: Car, car: Car) -> bool:
+    """Two cars that tell the Owner the same way send a notice about both once, from the car that sorts first."""
+    return other.notify == car.notify and other.entry_id < car.entry_id
+
+
+async def send_notices(hass: HomeAssistant, car: Car) -> None:
+    """Send the Owner each notice that is due, through the car's notify service."""
+    if car.notify is None:
+        return
+    recorder, now = _recorder(hass, car), dt_util.now()
+    due = [notice for notice in notices(hass, car) if notify.due(notice, recorder.sent, now)]
+    if not due:
+        return
+    # Kept before they go out, so a second run cannot send them again.
+    sent = notify.remembered(recorder.sent, now) | {notice.key: Sent(at=now) for notice in due}
+    recorder.record_notices(sent, _skipped(hass, car))
+    for notice in due:
+        data: dict[str, Any] = {"title": notice.title, "message": notice.message}
+        if notice.need is not None:
+            data["data"] = {
+                "tag": f"{car.entry_id}-{notice.key}",
+                "actions": [
+                    {"action": notify.action_id(car.entry_id, button, key), "title": notify.BUTTON_TITLES[button]}
+                    for button, key in ((Button.SNOOZE, notice.key), (Button.NOT_DRIVING, notice.need))
+                ],
+            }
+        try:
+            await hass.services.async_call("notify", car.notify.removeprefix("notify."), data, blocking=True)
+        except HomeAssistantError as err:
+            _LOGGER.warning("%s could not send %s: %s", car.name, notice.key, err)
+
+
+def snooze(hass: HomeAssistant, car: Car, notice: str) -> JsonObjectType:
+    """Send a notice again in an hour, if it still holds then."""
+    recorder = _recorder(hass, car)
+    if (sent := recorder.sent.get(notice)) is None:
+        raise ChargekeeperError("unknown_notice", f"No notice {notice} was sent for {car.name}.")
+    again = dt_util.now() + notify.SNOOZE
+    recorder.record_notices({**recorder.sent, notice: Sent(at=sent.at, again=again)}, recorder.skipped)
+    return {"car": car.name, "notice": notice, "again_at": _local(again)}
+
+
+def skip_need(hass: HomeAssistant, car: Car, need: str, *, undo: bool = False) -> JsonObjectType:
+    """The car will not drive for this need, so the plan leaves it out. undo puts it back."""
+    skipped = _skipped(hass, car)
+    if undo:
+        if skipped.pop(need, None) is None:
+            raise ChargekeeperError("not_skipped", f"{car.name} has not skipped {need}.")
+        label = None
+    else:
+        found = next((planned for planned in current_plan(hass, car).needs if planned.key == need), None)
+        if found is None:
+            raise ChargekeeperError("unknown_need", f"{car.name}'s plan has no need {need}.")
+        # Kept a day past the need, so a replan just after it does not bring it back.
+        skipped[need] = found.ready_by + timedelta(days=1)
+        label = found.label
+    recorder = _recorder(hass, car)
+    recorder.record_notices(recorder.sent, skipped)
+    _replan(hass, car)
+    return {"car": car.name, "need": need, "label": label, "skipped": not undo}
+
+
+def _replan(hass: HomeAssistant, car: Car) -> None:
+    if car.mode is Mode.ACTIVE:
+        hass.async_create_task(drive(hass, car))
+    else:
+        record_shadow_plan(hass, car)
+
+
+def press(hass: HomeAssistant, action: Action) -> None:
+    """Do what a button on a notification asks."""
+    car = next((car for car in cars(hass) if car.entry_id == action.entry_id), None)
+    if car is None:
+        return
+    try:
+        if action.button is Button.SNOOZE:
+            snooze(hass, car, action.key)
+        else:
+            skip_need(hass, car, action.key)
+    except ChargekeeperError as err:
+        _LOGGER.info("%s: %s", car.name, err.message)

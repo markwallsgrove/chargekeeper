@@ -95,10 +95,12 @@ def summary(name: str, learned: int, window: int, report: Readiness, band_high: 
     """The report in a sentence. Until the window is learned, departures are guesses, so it says so instead."""
     if learned < window:
         return f"Only {learned} of {window} days are learned, so departures are still guesses."
-    text = (
-        f"{name} is ready for Active mode: {learned} days learned. Its plans would have kept you ready on "
-        f"{report.ready_days} of {report.days} days"
-    )
+    return f"{name} is ready for Active mode: {outcome(learned, report, band_high)}"
+
+
+def outcome(learned: int, report: Readiness, band_high: float) -> str:
+    """How the shadow plans did, once the window is learned."""
+    text = f"{learned} days learned. Its plans would have kept you ready on {report.ready_days} of {report.days} days"
     if (less := report.less_time_above) is None:
         return f"{text}."
     more_or_less = "less" if less >= 0 else "more"

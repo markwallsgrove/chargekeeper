@@ -5,14 +5,14 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.llm import async_register_api
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from . import service
+from . import notify, service
 from .chemistry import parse_vin
 from .const import CONF_ENTITIES, DOMAIN, Mode, Role
 from .llm import ChargekeeperAPI
@@ -24,6 +24,8 @@ from .service import Car
 CALENDAR_REFRESH = timedelta(minutes=15)
 # Active mode checks the plan this often, so a charge starts and stops within minutes of its time.
 FOLLOW_PLAN = timedelta(minutes=5)
+# The Companion app fires this when the Owner presses a button on a notification.
+NOTIFICATION_ACTION = "mobile_app_notification_action"
 # Active mode acts again when these change: the car coming online can take the commands that waited.
 CONTROL_ROLES = (Role.ONLINE, Role.CHARGER_SWITCH, Role.CHARGE_SWITCH, Role.CHARGE_LIMIT)
 
@@ -37,6 +39,13 @@ type ChargekeeperConfigEntry = ConfigEntry[Recorder]
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register one LLM API for every car."""
     async_register_api(hass, ChargekeeperAPI(hass))
+
+    @callback
+    def pressed(event: Event[dict[str, Any]]) -> None:
+        if (action := notify.parse_action(str(event.data.get("action", "")))) is not None:
+            service.press(hass, action)
+
+    hass.bus.async_listen(NOTIFICATION_ACTION, pressed)
     return True
 
 
@@ -50,15 +59,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry)
     def follow_plan(*_args: object) -> None:
         if Car.from_entry(entry).mode is Mode.ACTIVE:
             entry.async_create_background_task(hass, service.drive(hass, Car.from_entry(entry)), "chargekeeper active")
+        # Notices go in both modes: a car must be plugged in before either can charge it.
+        entry.async_create_background_task(
+            hass, service.send_notices(hass, Car.from_entry(entry)), "chargekeeper notify"
+        )
 
     @callback
     def replan() -> None:
         # Passive mode plans again with each change and records the shadow plan. Active mode also acts on it.
         car = Car.from_entry(entry)
-        if car.mode is Mode.ACTIVE:
-            follow_plan()
-        else:
+        if car.mode is Mode.PASSIVE:
             service.record_shadow_plan(hass, car)
+        follow_plan()
 
     entities = Car.from_entry(entry).entities
     entry.async_on_unload(recorder.add_listener(replan))

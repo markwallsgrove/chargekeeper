@@ -24,6 +24,7 @@ To use the tools from Claude or another assistant, pick the Chargekeeper API in 
 - Track charge sessions and battery health, with CSV export.
 - Start in Passive mode, which only advises. The readiness report shows how its plans would have done. Switch to Active mode once you trust it: the Mode select, or `set_mode`.
 - In Active mode, start and stop charging at the Zaptec charger, or with the car's own switch on a plug charger. The car only gets a command while it is online, at most 30 a day.
+- Tell you through your phone (`set_notify`, such as `notify.mobile_app_pixel`): plug in 3 hours before a charge, with Snooze 1 h and Not driving buttons; an ambiguous `#car` tag; two cars needing one charger at once; and when the car is ready for Active mode.
 - Do everything through Claude too: every view and setting is an MCP tool.
 
 Tesla first (Tesla Fleet integration), with manual entity mapping for other EVs. Works with a Zaptec charger for solar following.
