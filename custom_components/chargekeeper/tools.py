@@ -85,6 +85,17 @@ def set_settings(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     return service.set_settings(hass, service.find_car(hass, data["car"]), changes, reset=data["reset"])
 
 
+def get_solar(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """The car's solar forecast and what following export does now."""
+    return service.solar_status(hass, service.find_car(hass, data["car"]))
+
+
+def set_solar(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Choose where the solar forecast comes from."""
+    car = service.find_car(hass, data["car"])
+    return service.set_solar(hass, car, data["forecast"], data.get("weather"), grid_export=data.get("grid_export"))
+
+
 def list_needs(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     """The car's needs from the calendar and the Owner."""
     return service.list_needs(hass, service.find_car(hass, data["car"]))
@@ -332,9 +343,50 @@ SPECS: tuple[Spec, ...] = (
             p.Optional("ready_before_minutes", description="How long before a need the car is ready"): p.All(
                 p.Coerce(int), p.Range(min=0, max=240)
             ),
+            p.Optional("solar", description="Charge from spare solar"): bool,
+            p.Optional("solar_start_w", description="Spare solar that starts a charge, in W"): p.All(
+                p.Coerce(float), p.Range(min=0, max=10000)
+            ),
+            p.Optional("solar_start_minutes", description="How long spare solar stays above it first"): p.All(
+                p.Coerce(int), p.Range(min=0, max=60)
+            ),
+            p.Optional("solar_import_w", description="Grid import allowed at the lowest current, in W"): p.All(
+                p.Coerce(float), p.Range(min=0, max=2000)
+            ),
+            p.Optional("solar_margin", description="How far the forecast must beat a need to wait for sun, in %"): (
+                p.All(p.Coerce(float), p.Range(min=0, max=100))
+            ),
         },
         annotations=CHANGE,
         handler=set_settings,
+    ),
+    Spec(
+        name="get_solar",
+        title="Get solar",
+        description=(
+            "Where the car's solar forecast comes from, the surplus it gives each hour (production less what the "
+            "house uses), the grid export now, and since when spare solar has been high enough to start or too low."
+        ),
+        schema={p.Required("car", description="Name or car tag"): CAR},
+        annotations=READ,
+        handler=get_solar,
+    ),
+    Spec(
+        name="set_solar",
+        title="Set solar forecast",
+        description=(
+            "Take the solar forecast from production forecast integration entries, such as one Forecast.Solar entry "
+            "per roof face, added up. Without them, a weather entity's cloud cover scales the surplus seen on clear "
+            "days. Spare solar is only followed once a grid export sensor is mapped, here or when the car is added."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Required("forecast", description="Config entry ids of solar forecast integrations"): [str],
+            p.Optional("weather", description="A weather entity, such as weather.home"): p.Any(None, str),
+            p.Optional("grid_export", description="A sensor of power to the grid in W, positive while exporting"): str,
+        },
+        annotations=CHANGE,
+        handler=set_solar,
     ),
     Spec(
         name="list_needs",

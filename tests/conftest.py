@@ -1,8 +1,9 @@
 """Shared fixtures: a Tesla Fleet car and a Zaptec charger in the registries, and a loaded car."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -123,3 +124,37 @@ async def loaded_entry(hass: HomeAssistant, tesla: Tesla, config_entry: MockConf
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     return config_entry
+
+
+Sent = tuple[str, str, object]
+
+
+@dataclass
+class Devices:
+    """Tessi and the Zaptec charger: each command changes the entity's state, as the real ones do."""
+
+    sent: list[Sent] = field(default_factory=list)
+    fail: bool = False
+
+
+@pytest.fixture
+def devices(hass: HomeAssistant) -> Devices:
+    found = Devices()
+
+    async def switch(call: ServiceCall) -> None:
+        entity_id = call.data["entity_id"]
+        found.sent.append((call.service, entity_id, None))
+        if found.fail:
+            raise HomeAssistantError("Charger is offline")
+        hass.states.async_set(entity_id, "on" if call.service == "turn_on" else "off")
+
+    async def number(call: ServiceCall) -> None:
+        entity_id = call.data["entity_id"]
+        found.sent.append((call.service, entity_id, call.data["value"]))
+        state = hass.states.get(entity_id)
+        hass.states.async_set(entity_id, str(call.data["value"]), None if state is None else state.attributes)
+
+    hass.services.async_register("switch", "turn_on", switch)
+    hass.services.async_register("switch", "turn_off", switch)
+    hass.services.async_register("number", "set_value", number)
+    return found

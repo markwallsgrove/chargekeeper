@@ -73,6 +73,7 @@ async def test_a_new_lfp_car_plans_a_calibration_charge_in_passive_mode(
         "for": "Weekly calibration charge",
         "need": "calibration-2026-12-02",
         "short": False,
+        "solar": False,
     }
     assert data["forecast"][0] == {"at": "2026-12-01T20:00:00+00:00", "level": 40}
     assert data["shadow"] == []
@@ -89,6 +90,7 @@ async def test_the_explanation_is_the_steps_and_passive_mode(
     assert [step["title"] for step in data["steps"]] == [
         "Hard limits",
         "Need",
+        "Sun first",
         "Rest from grid",
         "Charges",
         "Passive mode",

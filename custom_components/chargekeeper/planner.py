@@ -13,6 +13,7 @@ from typing import Any
 
 from .chemistry import Chemistry
 from .sessions import ChargeSession
+from .solar import Sun, chargeable
 from .tariff import Slot, block_cost, cheapest_block
 from .usage import LEARNING_DAYS, WEEKDAYS, Pattern, Profile
 
@@ -27,6 +28,10 @@ FULL = 100.0
 FULL_ENOUGH = 99.0
 PERCENTILES = (75, 90, 95)
 MAX_READY_BEFORE_MINUTES = 240
+MAX_SOLAR_START_W = 10000
+MAX_SOLAR_START_MINUTES = 60
+MAX_SOLAR_IMPORT_W = 2000
+MAX_SOLAR_MARGIN = 100
 # The shadow plans kept, so a comparison covers the same four weeks as the usage profile.
 SHADOW_DAYS = 28
 
@@ -46,6 +51,15 @@ class Settings:
     readiness_percentile: int
     calibration: bool
     ready_before: timedelta
+    # Charge from spare solar. On by default: it only acts once a grid export sensor is mapped.
+    solar: bool = True
+    # Spare solar starts a charge once it stays above this long enough.
+    solar_start_w: float = 1400
+    solar_start_after: timedelta = timedelta(minutes=10)
+    # The grid import allowed at the lowest current before charging pauses.
+    solar_import_w: float = 300
+    # The car waits for sun only when the forecast surplus beats the need by this much, in %.
+    solar_margin: float = 30
 
     def to_json(self) -> dict[str, Any]:
         """The settings as stored and shown."""
@@ -56,6 +70,11 @@ class Settings:
             "readiness_percentile": self.readiness_percentile,
             "calibration": self.calibration,
             "ready_before_minutes": round(self.ready_before.total_seconds() / 60),
+            "solar": self.solar,
+            "solar_start_w": self.solar_start_w,
+            "solar_start_minutes": round(self.solar_start_after.total_seconds() / 60),
+            "solar_import_w": self.solar_import_w,
+            "solar_margin": self.solar_margin,
         }
 
 
@@ -90,6 +109,11 @@ def settings(chemistry: Chemistry, overrides: Mapping[str, Any]) -> Settings:
         readiness_percentile=int(data["readiness_percentile"]),
         calibration=bool(data["calibration"]),
         ready_before=timedelta(minutes=data["ready_before_minutes"]),
+        solar=bool(data["solar"]),
+        solar_start_w=float(data["solar_start_w"]),
+        solar_start_after=timedelta(minutes=data["solar_start_minutes"]),
+        solar_import_w=float(data["solar_import_w"]),
+        solar_margin=float(data["solar_margin"]),
     )
     if not 0 <= chosen.reserve_floor <= chosen.band_low < chosen.band_high <= FULL:
         raise PlanError("Keep 0 ≤ reserve floor ≤ band low < band high ≤ 100.")
@@ -97,6 +121,14 @@ def settings(chemistry: Chemistry, overrides: Mapping[str, Any]) -> Settings:
         raise PlanError(f"The readiness margin is a p75, p90 or p95 day, not p{chosen.readiness_percentile}.")
     if not timedelta(0) <= chosen.ready_before <= timedelta(minutes=MAX_READY_BEFORE_MINUTES):
         raise PlanError(f"Ready before need is 0 to {MAX_READY_BEFORE_MINUTES} minutes.")
+    if not 0 <= chosen.solar_start_w <= MAX_SOLAR_START_W:
+        raise PlanError(f"Solar starts above 0 to {MAX_SOLAR_START_W} W.")
+    if not timedelta(0) <= chosen.solar_start_after <= timedelta(minutes=MAX_SOLAR_START_MINUTES):
+        raise PlanError(f"Solar starts after 0 to {MAX_SOLAR_START_MINUTES} minutes.")
+    if not 0 <= chosen.solar_import_w <= MAX_SOLAR_IMPORT_W:
+        raise PlanError(f"The import allowed on solar is 0 to {MAX_SOLAR_IMPORT_W} W.")
+    if not 0 <= chosen.solar_margin <= MAX_SOLAR_MARGIN:
+        raise PlanError(f"The solar margin is 0 to {MAX_SOLAR_MARGIN}%.")
     return chosen
 
 
@@ -146,6 +178,10 @@ class Charge:
     need: str
     # The block could not fit before the need, so it runs from the earliest start and falls short.
     short: bool
+    # From spare solar: the car follows export through the block. Its cost is the export it gives up.
+    solar: bool = False
+    # A solar charge: the energy the forecast surplus puts into the battery over the block.
+    surplus_kwh: float | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The charge as stored in the shadow log."""
@@ -159,6 +195,8 @@ class Charge:
             "label": self.label,
             "need": self.need,
             "short": self.short,
+            "solar": self.solar,
+            "surplus_kwh": self.surplus_kwh,
         }
 
     @classmethod
@@ -174,6 +212,8 @@ class Charge:
             label=data["label"],
             need=data.get("need", ""),
             short=data["short"],
+            solar=data.get("solar", False),
+            surplus_kwh=data.get("surplus_kwh"),
         )
 
 
@@ -198,6 +238,10 @@ class Situation:
     events: Sequence[Need] = ()
     # The keys of needs the Owner said the car will not drive for.
     skipped: frozenset[str] = frozenset()
+    # The forecast surplus each hour. Empty without a grid export sensor or a forecast.
+    sun: Sequence[Sun] = ()
+    # What a kWh exported earns. None without a tariff.
+    export_price: float | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -219,6 +263,10 @@ class Plan:
     forecast: tuple[tuple[datetime, float], ...]
     # None without a tariff; True when every slot costs the same.
     flat: bool | None
+    # The forecast surplus the plan rests on.
+    sun: tuple[Sun, ...] = ()
+    # The grid charge booked behind each solar charge, should the sun fall short. The forecast leaves them out.
+    fallbacks: tuple[Charge, ...] = ()
 
 
 def margin(daily_use: Mapping[date, float], percentile: int) -> float:
@@ -264,9 +312,11 @@ def plan(situation: Situation) -> Plan:
     uses = _uses(situation)
     slots = situation.slots or [Slot(start=now, end=now + HORIZON + timedelta(days=1), price=0.0)]
     charges: list[Charge] = []
+    fallbacks: list[Charge] = []
     for need in needs:
-        if (charge := _charge(situation, need, uses, charges, slots)) is not None:
-            charges.append(charge)
+        charge, fallback = _charge(situation, need, uses, charges, slots)
+        charges.extend([] if charge is None else [charge])
+        fallbacks.extend([] if fallback is None else [fallback])
     return Plan(
         planned_at=now,
         tz=situation.tz,
@@ -281,6 +331,8 @@ def plan(situation: Situation) -> Plan:
         charges=tuple(charges),
         forecast=_forecast(situation, uses, charges),
         flat=None if situation.slots is None else len({slot.price for slot in situation.slots}) == 1,
+        sun=tuple(situation.sun),
+        fallbacks=tuple(fallbacks),
     )
 
 
@@ -365,18 +417,23 @@ def _level_at(
 
 def _charge(
     situation: Situation, need: Need, uses: Sequence[Use], charges: Sequence[Charge], slots: Sequence[Slot]
-) -> Charge | None:
-    """The charge that meets the need, or None when the car already will or no time is left."""
+) -> tuple[Charge | None, Charge | None]:
+    """The charge that meets the need, and the grid fallback behind a solar charge.
+
+    No charge when the car already meets the need or no time is left.
+    """
     expected = _level_at(situation, uses, charges, need.ready_by)
     if expected >= need.level:
-        return None
+        return None, None
     # A charge starts after the one before it, and after the last use before the need: the car is away during a use.
     earliest = max(
         [situation.now, *(charge.end for charge in charges), *(use.at for use in uses if use.at < need.ready_by)]
     )
     if need.ready_by <= earliest:
-        return None
+        return None, None
     energy = (need.level - expected) / 100 * situation.capacity_kwh
+    if (sunlit := _sun_first(situation, need, uses, charges, slots, earliest=earliest, energy=energy)) is not None:
+        return sunlit
     wall_kw = situation.power_kw / situation.efficiency
     block = cheapest_block(slots, earliest, need.ready_by, timedelta(hours=energy / situation.power_kw), wall_kw)
     # In UTC: Python subtracts two times in one zone by the wall clock, which is wrong across a clock change.
@@ -384,7 +441,7 @@ def _charge(
     start, end = start.astimezone(UTC), end.astimezone(UTC)
     energy = min(energy, situation.power_kw * (end - start).total_seconds() / 3600)
     level_from = _level_at(situation, uses, charges, start)
-    return Charge(
+    charge = Charge(
         start=start,
         end=end,
         level_from=level_from,
@@ -395,6 +452,93 @@ def _charge(
         need=need.key,
         short=block is None,
     )
+    return charge, None
+
+
+def _sun_hours(situation: Situation, uses: Sequence[Use], start: datetime, end: datetime) -> list[Sun]:
+    """The hours from start to end with enough surplus to charge on, on days the car is not out."""
+    away = {use.at.astimezone(situation.tz).date() for use in uses}
+    import_w = situation.settings.solar_import_w
+    return [
+        sun
+        for sun in situation.sun
+        if start <= sun.start
+        and sun.end <= end
+        and chargeable(sun, import_w)
+        and sun.start.astimezone(situation.tz).date() not in away
+    ]
+
+
+def _sun_kwh(situation: Situation, hours: Sequence[Sun]) -> float:
+    """The energy the hours put into the battery: the surplus, at most the car's charging power."""
+    wall_kw = situation.power_kw / situation.efficiency
+    return sum(min(sun.kwh, wall_kw) for sun in hours) * situation.efficiency
+
+
+def _sun_first(
+    situation: Situation,
+    need: Need,
+    uses: Sequence[Use],
+    charges: Sequence[Charge],
+    slots: Sequence[Slot],
+    *,
+    earliest: datetime,
+    energy: float,
+) -> tuple[Charge, Charge] | None:
+    """A solar charge for the need and its grid fallback.
+
+    Only when the surplus beats the need by the margin, the floor holds and the fallback fits after the sun.
+    """
+    chosen = situation.settings
+    if not chosen.solar:
+        return None
+    wanted = energy * (1 + chosen.solar_margin / 100)
+    # The first sun hours that beat the need by the margin, so the charge and its fallback end soonest.
+    hours: list[Sun] = []
+    for sun in _sun_hours(situation, uses, earliest, need.ready_by):
+        hours.append(sun)
+        if _sun_kwh(situation, hours) >= wanted:
+            break
+    else:
+        return None
+    surplus = _sun_kwh(situation, hours)
+    start, end = hours[0].start.astimezone(UTC), hours[-1].end.astimezone(UTC)
+    level_from = _level_at(situation, uses, charges, start)
+    if level_from < chosen.reserve_floor:
+        return None
+    wall_kw = situation.power_kw / situation.efficiency
+    block = cheapest_block(slots, end, need.ready_by, timedelta(hours=energy / situation.power_kw), wall_kw)
+    if block is None:
+        return None
+    price = situation.export_price
+    sunlit = Charge(
+        start=start,
+        end=end,
+        level_from=level_from,
+        level_to=level_from + energy / situation.capacity_kwh * 100,
+        energy_kwh=energy,
+        cost=None if price is None else energy / situation.efficiency * price,
+        label=need.label,
+        need=need.key,
+        short=False,
+        solar=True,
+        surplus_kwh=surplus,
+    )
+    # As if the sun gave nothing: the level the car would have when the fallback starts.
+    fallback_start, fallback_end = block.start.astimezone(UTC), block.end.astimezone(UTC)
+    fallback_from = _level_at(situation, uses, charges, fallback_start)
+    fallback = Charge(
+        start=fallback_start,
+        end=fallback_end,
+        level_from=fallback_from,
+        level_to=fallback_from + energy / situation.capacity_kwh * 100,
+        energy_kwh=energy,
+        cost=None if situation.slots is None else block_cost(slots, fallback_start, fallback_end, wall_kw),
+        label=need.label,
+        need=need.key,
+        short=False,
+    )
+    return sunlit, fallback
 
 
 def _forecast(
@@ -442,9 +586,47 @@ def explain(plan: Plan) -> tuple[Step, ...]:
     return (
         Step(title="Hard limits", text=limits),
         Step(title="Need", text=_need_text(plan)),
+        Step(title="Sun first", text=_sun_text(plan)),
         Step(title="Rest from grid", text=grid),
         Step(title="Charges", text=_charges_text(plan)),
     )
+
+
+def _sun_text(plan: Plan) -> str:
+    chosen = plan.settings
+    if not chosen.solar:
+        return "Solar charging is off."
+    if not plan.sun:
+        return "No solar forecast, so the grid charges. Map a grid export sensor and a forecast with set_solar."
+    follows = (
+        f"Spare solar above {chosen.solar_start_w:.0f} W for {_minutes(chosen.solar_start_after)} min also charges "
+        f"the car up to the band, allowing {chosen.solar_import_w:.0f} W of import at the lowest current."
+    )
+    lines = []
+    for charge in plan.charges:
+        if charge.surplus_kwh is None:
+            continue
+        lines.append(
+            f"{_when(plan, charge.start)} to {charge.end.astimezone(plan.tz):%H:%M}: forecast surplus gives "
+            f"{charge.surplus_kwh:.1f} kWh against {charge.energy_kwh:.1f} kWh needed, a "
+            f"{(charge.surplus_kwh / charge.energy_kwh - 1) * 100:.0f}% margin (the rule is "
+            f"{chosen.solar_margin:.0f}%) ({charge.label})"
+        )
+        # Sun first only books a sunlit charge together with its grid fallback.
+        fallback = next(later for later in plan.fallbacks if later.need == charge.need)
+        lines[-1] += (
+            f". Grid fallback {_when(plan, fallback.start)} to {fallback.end.astimezone(plan.tz):%H:%M} stays booked"
+        )
+    if not lines:
+        return (
+            f"No sun window beats a need by the {chosen.solar_margin:.0f}% margin with the floor held and a grid "
+            f"fallback after it, so the grid charges. {follows}"
+        )
+    return "; ".join(lines) + f". {follows}"
+
+
+def _minutes(span: timedelta) -> int:
+    return round(span.total_seconds() / 60)
 
 
 def _need_text(plan: Plan) -> str:
@@ -483,6 +665,8 @@ def _charges_text(plan: Plan) -> str:
         if charge.cost is not None:
             line += f", costs {charge.cost:.2f}"
         line += f" ({charge.label})"
+        if charge.solar:
+            line += ", from spare solar"
         if charge.short:
             line += ", falls short: not enough time"
         lines.append(line)

@@ -21,6 +21,7 @@ from custom_components.chargekeeper.notify import (
     plug_in,
     ready,
     remembered,
+    sun_short,
 )
 from custom_components.chargekeeper.planner import Charge
 
@@ -149,3 +150,18 @@ def test_ready_for_active_has_no_buttons() -> None:
     assert ready("Tessi", "28 days learned.") == Notice(
         key=READY_KEY, title="Tessi is ready for Active mode", message="28 days learned."
     )
+
+
+def test_a_solar_charge_that_ended_short_tells_of_the_grid_charge_booked() -> None:
+    sunlit = replace(OXFORD, start=NOW - timedelta(hours=6), end=NOW - timedelta(hours=1), solar=True)
+
+    notice = sun_short("Tessi", [sunlit], [OXFORD], now=NOW, tz=LONDON)
+
+    assert notice == Notice(
+        key="sun-short-cal-oxford",
+        title="Sun was short: grid charge booked",
+        message="Tessi did not reach 74% for Oxford trip Sat 09:00 from the sun. It charges from the grid Fri 23:00–01:00 instead.",  # noqa: E501, RUF001
+    )
+    # Still running, or no grid charge for that need: nothing to tell.
+    assert sun_short("Tessi", [replace(sunlit, end=NOW + timedelta(hours=1))], [OXFORD], now=NOW, tz=LONDON) is None
+    assert sun_short("Tessi", [sunlit], [replace(OXFORD, need="cal-bath")], now=NOW, tz=LONDON) is None

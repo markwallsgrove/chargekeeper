@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from . import active, needs, notify, planner, readiness
+from . import active, needs, notify, planner, readiness, solar
 from .active import COMMAND_BUDGET, ChargeNow, Command
 from .chemistry import Chemistry, ChemistrySource
 from .const import (
@@ -32,12 +32,14 @@ from .const import (
     CONF_NEEDS,
     CONF_NOTIFY,
     CONF_SETTINGS,
+    CONF_SOLAR,
     CONF_TAG,
     CONF_TARIFF,
     DOMAIN,
     Mode,
     Role,
 )
+from .mapping import ZAPTEC_DOMAIN
 from .needs import Ignored, Manual, Need, Place
 from .notify import Action, Button, Notice, Sent
 from .planner import HORIZON, Charge, Comparison, Plan, PlanError, Reason, Situation
@@ -100,6 +102,10 @@ class Car:
     mode: Mode = Mode.PASSIVE
     # The notify service that tells the Owner, such as notify.mobile_app_pixel. None sends nothing.
     notify: str | None = None
+    # Where the solar forecast comes from: production forecast entries, such as one per roof face, or else a
+    # weather entity whose cloud cover scales the surplus seen on clear days.
+    forecast: tuple[str, ...] = ()
+    weather: str | None = None
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> Car:
@@ -118,6 +124,8 @@ class Car:
             needs=tuple(Manual.from_json(need) for need in entry.data.get(CONF_NEEDS, ())),
             mode=Mode(entry.data.get(CONF_MODE, Mode.PASSIVE)),
             notify=entry.data.get(CONF_NOTIFY),
+            forecast=tuple(entry.data.get(CONF_SOLAR, {}).get("forecast", ())),
+            weather=entry.data.get(CONF_SOLAR, {}).get("weather"),
         )
 
 
@@ -517,6 +525,8 @@ def current_plan(hass: HomeAssistant, car: Car) -> Plan:
             for need in event_needs(hass, car)[0]
         ],
         skipped=frozenset(_skipped(hass, car)),
+        sun=_recorder(hass, car).sun if Role.GRID_EXPORT in car.entities else (),
+        export_price=None if car.tariff is None else car.tariff.export_price,
     )
     result = planner.plan(situation)
     _recorder(hass, car).record_plan(result)
@@ -547,6 +557,7 @@ def charge_json(charge: Charge) -> JsonObjectType:
         "for": charge.label,
         "need": charge.need,
         "short": charge.short,
+        "solar": charge.solar,
     }
 
 
@@ -625,7 +636,7 @@ def explain_plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
     return {
         "car": car.name,
         "planned_at": _local(result.planned_at),
-        "replans": "when the prices, the charge level, the car's use or the hour change",
+        "replans": "when the prices, the charge level, the car's use, the solar forecast or the hour change",
         "steps": steps,
     }
 
@@ -839,6 +850,10 @@ def _reading(hass: HomeAssistant, car: Car) -> active.Reading:
     def switch(role: Role) -> bool | None:
         return None if (found := value(role)) is None else found == STATE_ON
 
+    control = car.entities.get(Role.CURRENT_CONTROL)
+    state = None if control is None else hass.states.get(control)
+    most = None if state is None else state.attributes.get("max")
+    entry = None if control is None else er.async_get(hass).async_get(control)
     now = dt_util.now()
     return active.Reading(
         now=now,
@@ -851,6 +866,10 @@ def _reading(hass: HomeAssistant, car: Car) -> active.Reading:
         with_charger=Role.CHARGER_SWITCH in car.entities,
         charger_on=switch(Role.CHARGER_SWITCH),
         car_switch_on=switch(Role.CHARGE_SWITCH),
+        current=number(Role.CURRENT_CONTROL),
+        max_current=None if most is None else int(most),
+        # A charger's current needs no car command. The car's own does, and only while the car is online.
+        current_on_car=control is not None and (entry is None or entry.platform != ZAPTEC_DOMAIN),
     )
 
 
@@ -858,7 +877,7 @@ async def _send(hass: HomeAssistant, car: Car, commands: list[Command]) -> None:
     recorder = _recorder(hass, car)
     for command in commands:
         entity_id = car.entities[command.role]
-        if command.role is Role.CHARGE_LIMIT:
+        if command.role in {Role.CHARGE_LIMIT, Role.CURRENT_CONTROL}:
             domain, name, data = "number", "set_value", {"value": command.value}
         else:
             domain, name, data = "switch", "turn_on" if command.value else "turn_off", {}
@@ -885,11 +904,61 @@ async def drive(hass: HomeAssistant, car: Car) -> None:
         reading = _reading(hass, car)
         if active.finished(reading, recorder.charge_now):
             recorder.set_charge_now(None)
-        sent = active.commands(reading, result.charges, recorder.charge_now, result.settings.band_high, recorder.budget)
+        following = _solar(hass, car, result, reading)
+        if following is not None:
+            recorder.record_follow(following.want.follow)
+        sent = active.commands(
+            reading, result.charges, recorder.charge_now, result.settings.band_high, recorder.budget, solar=following
+        )
         if sent:
             # Spent before the commands go out, so a second run cannot send them again.
             recorder.budget = active.spent(recorder.budget, sent, reading)
             await _send(hass, car, sent)
+
+
+def _export_w(hass: HomeAssistant, car: Car) -> float | None:
+    if Role.GRID_EXPORT not in car.entities or (state := hass.states.get(car.entities[Role.GRID_EXPORT])) is None:
+        return None
+    try:
+        return float(state.state)
+    except ValueError:
+        return None
+
+
+def _charging_amps(reading: active.Reading) -> float | None:
+    """The current the car charges at, or None while Chargekeeper has it stopped."""
+    on = reading.charger_on if reading.with_charger else reading.car_switch_on
+    return reading.current if on else None
+
+
+def _solar(hass: HomeAssistant, car: Car, result: Plan, reading: active.Reading) -> active.Solar | None:
+    """What following export wants now, when solar is on, the grid export is known and the car can take it."""
+    export = _export_w(hass, car)
+    chosen = result.settings
+    if not chosen.solar or export is None or reading.max_current is None or not (reading.plugged_in and reading.home):
+        return None
+    rules = solar.Rules(
+        start_w=chosen.solar_start_w, start_after=chosen.solar_start_after, import_w=chosen.solar_import_w
+    )
+    want = solar.follow(
+        reading.now,
+        export,
+        _charging_amps(reading),
+        max_amps=reading.max_current,
+        rules=rules,
+        remembered=_recorder(hass, car).follow,
+    )
+    # Up to the band, or higher while a solar charge for a need runs.
+    levels = [charge.level_to for charge in result.charges if charge.solar and charge.start <= reading.now < charge.end]
+    return active.Solar(level=max([chosen.band_high, *levels]), want=want)
+
+
+def sample_surplus(hass: HomeAssistant, car: Car) -> None:
+    """Keep the surplus seen now, from which a weather forecast learns the clear sky. In both modes."""
+    if (export := _export_w(hass, car)) is None:
+        return
+    spare = solar.spare_w(export, _charging_amps(_reading(hass, car)))
+    _recorder(hass, car).record_surplus(dt_util.now(), max(0.0, spare) / 1000)
 
 
 async def hand_back(hass: HomeAssistant, car: Car) -> None:
@@ -913,6 +982,52 @@ async def hand_back(hass: HomeAssistant, car: Car) -> None:
     async with recorder.driving:
         recorder.budget = active.spent(recorder.budget, sent, reading)
         await _send(hass, car, sent)
+
+
+def set_solar(
+    hass: HomeAssistant, car: Car, forecast: list[str], weather: str | None, *, grid_export: str | None = None
+) -> JsonObjectType:
+    """Take the solar forecast from these production forecast entries, or else from the weather, and read it now.
+
+    A grid export sensor, when given, is mapped too: spare solar is followed from it.
+    """
+    for entry_id in forecast:
+        if hass.config_entries.async_get_entry(entry_id) is None:
+            raise ChargekeeperError("unknown_forecast", f"Home Assistant has no integration entry {entry_id}.")
+    if weather is not None and (not weather.startswith("weather.") or hass.states.get(weather) is None):
+        raise ChargekeeperError("unknown_entity", f"Home Assistant has no weather entity {weather}.")
+    if grid_export is not None and (not grid_export.startswith("sensor.") or hass.states.get(grid_export) is None):
+        raise ChargekeeperError("unknown_entity", f"Home Assistant has no sensor {grid_export}.")
+    entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    chosen = {"forecast": forecast, "weather": weather}
+    entities = {**entry.data[CONF_ENTITIES]} | ({} if grid_export is None else {Role.GRID_EXPORT.value: grid_export})
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_SOLAR: chosen, CONF_ENTITIES: entities})
+    car = Car.from_entry(entry)
+    hass.async_create_task(_recorder(hass, car).async_refresh_sun(car.forecast, car.weather))
+    return solar_status(hass, car)
+
+
+def solar_status(hass: HomeAssistant, car: Car) -> JsonObjectType:
+    """Where the solar forecast comes from, the surplus it gives each hour and what following export does now."""
+    recorder = _recorder(hass, car)
+    chosen = planner.settings(car.chemistry, car.settings)
+    follow = recorder.follow
+    sources: list[JsonValueType] = []
+    for entry_id in car.forecast:
+        found = hass.config_entries.async_get_entry(entry_id)
+        sources.append({"entry_id": entry_id, "title": None if found is None else found.title})
+    return {
+        "car": car.name,
+        "on": chosen.solar,
+        "grid_export": car.entities.get(Role.GRID_EXPORT),
+        "export_w": _export_w(hass, car),
+        "forecast": sources,
+        "weather": car.weather,
+        "learned_hours": len(recorder.samples),
+        "sun": [{"start": _local(sun.start), "kwh": round(sun.kwh, 2)} for sun in recorder.sun],
+        "surplus_since": _local(follow.above_since),
+        "low_since": _local(follow.low_since),
+    }
 
 
 def _skipped(hass: HomeAssistant, car: Car) -> dict[str, datetime]:
@@ -955,6 +1070,8 @@ def notices(hass: HomeAssistant, car: Car) -> list[Notice]:
         )
         found.extend([] if reminder is None else [reminder])
         found.extend(_conflicts(hass, car, result, now))
+        short = notify.sun_short(car.name, _recorder(hass, car).shadow, result.charges, now=now, tz=tz)
+        found.extend([] if short is None else [short])
     if not any(_told_by(other, car) for other in cars(hass)):
         found.extend(notify.ambiguous(event_needs(hass, car)[1], [other.tag for other in cars(hass)], tz))
     learned, report, band_high = _readiness(hass, car)

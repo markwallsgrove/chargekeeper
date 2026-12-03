@@ -68,10 +68,24 @@
 
 **Readiness report**: how the car would have done on its shadow plans over the logged days: the days it would have been ready for each departure, and how much less time it would have spent above the health band. It says the car is ready for Active mode once four weeks are learned.
 
-**Notification**: a message to the Owner through a Home Assistant notify service: plug in before a charge, an ambiguous car tag, two cars needing one charger at once, or the car ready for Active mode. Each goes once.
+**Notification**: a message to the Owner through a Home Assistant notify service: plug in before a charge, an ambiguous car tag, two cars needing one charger at once, the sun falling short of a sunlit charge, or the car ready for Active mode. Each goes once.
 
 **Plug-in reminder**: the notification sent when the car is home and unplugged and its next charge starts within 3 hours.
 
 **Not driving**: the Owner says the car will not drive for one need, so the plan leaves out that need and its charge.
 
 **Snooze**: send a notification again an hour later, if it still holds then.
+
+**Grid export**: the power the home sends to the grid, in W: positive while exporting, negative while importing.
+
+**Spare solar**: the power the home would export if the car were not charging: grid export plus the car's draw.
+
+**Following export**: in Active mode, charging from spare solar: start once it stays high enough, move the current with it, and pause once it stays too low.
+
+**Solar forecast**: the spare solar expected each hour, from production forecasts such as one Forecast.Solar entry per roof face, or else from the weather's cloud cover and the spare solar seen on clear days.
+
+**Sun first**: booking a need's charge in sun hours when the solar forecast beats the energy it needs by the solar margin.
+
+**Solar margin**: how much more spare solar than a need's energy the forecast must give before the plan waits for the sun.
+
+**Grid fallback**: the grid charge kept booked after a sunlit charge, which tops up whatever the sun did not give.

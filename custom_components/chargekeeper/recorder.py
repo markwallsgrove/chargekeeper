@@ -10,6 +10,8 @@ import logging
 from typing import Any
 
 import aiohttp
+from homeassistant.components.energy.types import GetSolarForecastType
+from homeassistant.components.energy.websocket_api import async_get_energy_platforms
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfLength
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -19,18 +21,19 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import DistanceConverter
 
-from . import planner, sessions, usage
+from . import planner, sessions, solar, usage
 from .active import Budget, ChargeNow
 from .const import DOMAIN, VERSION, Role
 from .needs import LOOKAHEAD, CalendarEvent, Place
 from .notify import Sent
 from .planner import SHADOW_DAYS, Charge, Plan
 from .sessions import POLL_SECONDS, SESSION_ROLES, History, Poll
+from .solar import Follow, Sun
 from .usage import USAGE_ROLES, Usage
 
 STORAGE_VERSION = 1
 SAVE_DELAY_SECONDS = 10
-STORES = ("sessions", "usage", "shadow", "places", "levels", "active", "notices")
+STORES = ("sessions", "usage", "shadow", "places", "levels", "active", "notices", "solar")
 
 # Nominatim asks for a User-Agent that names the app and at most one request a second.
 GEOCODE_URL = "https://nominatim.openstreetmap.org/search"
@@ -81,6 +84,7 @@ class Recorder:
         self._levels_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "levels"))
         self._active_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "active"))
         self._notices_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "notices"))
+        self._solar_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, store_key(entry_id, "solar"))
         self._level = entities.get(Role.LEVEL)
         tracked = {*SESSION_ROLES, *USAGE_ROLES}
         self._roles = {entity_id: role for role, entity_id in entities.items() if role in tracked}
@@ -99,6 +103,13 @@ class Recorder:
         self.levels: tuple[tuple[datetime, float], ...] = ()
         self.budget = Budget()
         self.charge_now: ChargeNow | None = None
+        # What following export remembers between checks.
+        self.follow = Follow()
+        # The forecast surplus each hour, and the surplus seen each hour, from which a weather forecast learns.
+        self.sun: tuple[Sun, ...] = ()
+        self.samples: tuple[tuple[datetime, float], ...] = ()
+        # Read once: each read adds a listener, and Home Assistant adds integrations loaded later to it.
+        self._forecasters: dict[str, GetSolarForecastType] | None = None
         # The notices sent to the Owner, and the needs they said the car will not drive for, until when.
         self.sent: dict[str, Sent] = {}
         self.skipped: dict[str, datetime] = {}
@@ -122,9 +133,13 @@ class Recorder:
         if (stored := await self._active_store.async_load()) is not None:
             self.budget = Budget.from_json(stored["budget"])
             self.charge_now = None if stored["charge_now"] is None else ChargeNow.from_json(stored["charge_now"])
+            self.follow = Follow.from_json(stored.get("follow", Follow().to_json()))
         if (stored := await self._notices_store.async_load()) is not None:
             self.sent = {key: Sent.from_json(sent) for key, sent in stored["sent"].items()}
             self.skipped = {key: datetime.fromisoformat(until) for key, until in stored["skipped"].items()}
+        if (stored := await self._solar_store.async_load()) is not None:
+            self.sun = tuple(Sun.from_json(sun) for sun in stored["sun"])
+            self.samples = tuple((datetime.fromisoformat(at), kw) for at, kw in stored["samples"])
         for entity_id in self._roles:
             if (state := self._hass.states.get(entity_id)) is not None:
                 self._add(entity_id, state)
@@ -148,6 +163,7 @@ class Recorder:
         await self._levels_store.async_save(self._levels_json())
         await self._active_store.async_save(self._active_json())
         await self._notices_store.async_save(self._notices_json())
+        await self._solar_store.async_save(self._solar_json())
 
     @callback
     def record_plan(self, latest: Plan) -> None:
@@ -175,6 +191,25 @@ class Recorder:
         self._active_store.async_delay_save(self._active_json, SAVE_DELAY_SECONDS)
 
     @callback
+    def record_follow(self, follow: Follow) -> None:
+        """Keep what following export remembers."""
+        if follow != self.follow:
+            self.follow = follow
+            self._active_store.async_delay_save(self._active_json, SAVE_DELAY_SECONDS)
+
+    @callback
+    def record_surplus(self, at: datetime, kw: float) -> None:
+        """Keep the surplus seen, the most in each hour."""
+        self.samples = solar.sample(self.samples, at, kw)
+        self._solar_store.async_delay_save(self._solar_json, SAVE_DELAY_SECONDS)
+
+    def _solar_json(self) -> dict[str, Any]:
+        return {
+            "sun": [sun.to_json() for sun in self.sun],
+            "samples": [[at.isoformat(), kw] for at, kw in self.samples],
+        }
+
+    @callback
     def record_notices(self, sent: Mapping[str, Sent], skipped: Mapping[str, datetime]) -> None:
         """Keep the notices sent and the needs skipped."""
         self.sent, self.skipped = dict(sent), dict(skipped)
@@ -199,6 +234,7 @@ class Recorder:
         return {
             "budget": self.budget.to_json(),
             "charge_now": None if self.charge_now is None else self.charge_now.to_json(),
+            "follow": self.follow.to_json(),
         }
 
     def _places_json(self) -> dict[str, Any]:
@@ -233,6 +269,51 @@ class Recorder:
                 )
         await self._geocode({event.location for event in self.events if event.location is not None})
         self._notify()
+
+    async def async_refresh_sun(self, forecast: Sequence[str], weather: str | None) -> None:
+        """Read the solar forecast ahead, from production forecasts or else the weather, then plan again."""
+        try:
+            if forecast:
+                self.sun = await self._production(forecast)
+            elif weather is not None:
+                self.sun = await self._weather(weather)
+            else:
+                self.sun = ()
+        except HomeAssistantError as err:
+            # Keep the forecast read before: the source may be back next time.
+            _LOGGER.warning("Could not read the solar forecast: %s", err)
+        self._solar_store.async_delay_save(self._solar_json, SAVE_DELAY_SECONDS)
+        self._notify()
+
+    async def _production(self, forecast: Sequence[str]) -> tuple[Sun, ...]:
+        # The Energy dashboard's own source of solar forecasts: Forecast.Solar, Solcast and others give one.
+        if self._forecasters is None:
+            self._forecasters = await async_get_energy_platforms(self._hass)
+        platforms = self._forecasters
+        periods = []
+        for entry_id in forecast:
+            entry = self._hass.config_entries.async_get_entry(entry_id)
+            if entry is None or (get := platforms.get(entry.domain)) is None:
+                raise HomeAssistantError(f"no solar forecast from {entry_id}")
+            if (found := await get(self._hass, entry_id)) is None:
+                raise HomeAssistantError(f"no solar forecast yet from {entry.title}")
+            periods.append(found["wh_hours"])
+        return solar.from_production(periods)
+
+    async def _weather(self, weather: str) -> tuple[Sun, ...]:
+        response = await self._hass.services.async_call(
+            "weather", "get_forecasts", {"entity_id": weather, "type": "hourly"}, blocking=True, return_response=True
+        )
+        found: dict[str, Any] = dict(response or {})
+        hours: list[dict[str, Any]] = found.get(weather, {}).get("forecast", [])
+        tz = dt_util.get_default_time_zone()
+        cloud = [
+            (datetime.fromisoformat(hour["datetime"]).astimezone(tz), float(hour["cloud_coverage"]))
+            for hour in hours
+            if hour.get("cloud_coverage") is not None
+        ]
+        local = [(at.astimezone(tz), kw) for at, kw in self.samples]
+        return solar.from_weather(solar.clear_sky(local), cloud)
 
     async def _geocode(self, locations: set[str]) -> None:
         async with self._geocoding:

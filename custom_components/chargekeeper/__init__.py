@@ -22,12 +22,14 @@ from .service import Car
 
 # Calendar events change without a state change, so they are read again this often.
 CALENDAR_REFRESH = timedelta(minutes=15)
+# The solar forecast changes without a state change, so it is read again this often.
+SUN_REFRESH = timedelta(minutes=15)
 # Active mode checks the plan this often, so a charge starts and stops within minutes of its time.
 FOLLOW_PLAN = timedelta(minutes=5)
 # The Companion app fires this when the Owner presses a button on a notification.
 NOTIFICATION_ACTION = "mobile_app_notification_action"
 # Active mode acts again when these change: the car coming online can take the commands that waited.
-CONTROL_ROLES = (Role.ONLINE, Role.CHARGER_SWITCH, Role.CHARGE_SWITCH, Role.CHARGE_LIMIT)
+CONTROL_ROLES = (Role.ONLINE, Role.CHARGER_SWITCH, Role.CHARGE_SWITCH, Role.CHARGE_LIMIT, Role.CURRENT_CONTROL)
 
 PLATFORMS: list[Platform] = [Platform.SELECT, Platform.SENSOR]
 
@@ -57,6 +59,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry)
 
     @callback
     def follow_plan(*_args: object) -> None:
+        service.sample_surplus(hass, Car.from_entry(entry))
         if Car.from_entry(entry).mode is Mode.ACTIVE:
             entry.async_create_background_task(hass, service.drive(hass, Car.from_entry(entry)), "chargekeeper active")
         # Notices go in both modes: a car must be plugged in before either can charge it.
@@ -89,6 +92,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry)
 
     refresh_calendars()
     entry.async_on_unload(async_track_time_interval(hass, refresh_calendars, CALENDAR_REFRESH))
+
+    @callback
+    def refresh_sun(_now: datetime | None = None) -> None:
+        car = Car.from_entry(entry)
+        entry.async_create_background_task(
+            hass, recorder.async_refresh_sun(car.forecast, car.weather), "chargekeeper sun"
+        )
+
+    refresh_sun()
+    entry.async_on_unload(async_track_time_interval(hass, refresh_sun, SUN_REFRESH))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
