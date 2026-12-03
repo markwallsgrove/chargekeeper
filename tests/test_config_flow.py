@@ -36,6 +36,13 @@ async def _start(hass: HomeAssistant, path: str) -> dict[str, Any]:
     return dict(await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": path}))
 
 
+async def _pick_tesla(hass: HomeAssistant, tesla: Tesla) -> dict[str, Any]:
+    """Pick Tessi's device and no charger, up to the car step."""
+    result = await _start(hass, "tesla")
+    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
+    return dict(await hass.config_entries.flow.async_configure(result["flow_id"], {}))
+
+
 def _suggested(result: dict[str, Any], key: str) -> object:
     for marker in result["data_schema"].schema:
         if marker == key:
@@ -59,6 +66,11 @@ def _disabled(hass: HomeAssistant, entity_id: str) -> bool:
 @pytest.mark.usefixtures("zaptec")
 async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> None:
     result = await _start(hass, "tesla")
+    # Only the device, so the form fits the dialog: Home Assistant does not always scroll it.
+    assert [str(marker) for marker in result["data_schema"].schema] == [CONF_DEVICE]
+
+    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
+    assert result["step_id"] == "charger"
     assert _suggested(result, Role.WALL_ENERGY) == WALL_ENERGY
     assert _suggested(result, Role.CURRENT_CONTROL) == CURRENT_CONTROL
     assert _suggested(result, Role.CHARGER_SWITCH) == CHARGER_SWITCH
@@ -67,7 +79,6 @@ async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> 
         await hass.config_entries.flow.async_configure(
             result["flow_id"],
             {
-                CONF_DEVICE: tesla.device_id,
                 Role.WALL_ENERGY: WALL_ENERGY,
                 Role.CURRENT_CONTROL: CURRENT_CONTROL,
                 Role.CHARGER_SWITCH: CHARGER_SWITCH,
@@ -106,8 +117,7 @@ async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> 
 
 
 async def test_owner_can_leave_entities_disabled(hass: HomeAssistant, tesla: Tesla) -> None:
-    result = await _start(hass, "tesla")
-    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
+    result = await _pick_tesla(hass, tesla)
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], CAR))
 
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_ENABLE: False}))
@@ -118,8 +128,7 @@ async def test_owner_can_leave_entities_disabled(hass: HomeAssistant, tesla: Tes
 
 
 async def test_owner_overrides_the_vin(hass: HomeAssistant, tesla: Tesla) -> None:
-    result = await _start(hass, "tesla")
-    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
+    result = await _pick_tesla(hass, tesla)
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], CAR | {CONF_CHEMISTRY: "nmc_nca"}))
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_ENABLE: False}))
 
@@ -129,9 +138,8 @@ async def test_owner_overrides_the_vin(hass: HomeAssistant, tesla: Tesla) -> Non
 
 async def test_device_name_set_by_owner_is_suggested(hass: HomeAssistant, tesla: Tesla) -> None:
     dr.async_get(hass).async_update_device(tesla.device_id, name_by_user="Driveway Tessi")
-    result = await _start(hass, "tesla")
 
-    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
+    result = await _pick_tesla(hass, tesla)
 
     assert _suggested(result, CONF_NAME) == "Driveway Tessi"
 
@@ -193,13 +201,15 @@ async def test_add_a_car_by_hand(hass: HomeAssistant) -> None:
         Role.LOCATION: "device_tracker.leaf",
     }
     result = await _start(hass, "manual")
-    assert _suggested(result, Role.CURRENT_CONTROL) is None
-
     result = dict(
         await hass.config_entries.flow.async_configure(
             result["flow_id"], {role.value: entity_id for role, entity_id in picked.items()}
         )
     )
+    assert result["step_id"] == "charger"
+    assert _suggested(result, Role.CURRENT_CONTROL) is None
+
+    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {}))
     assert result["step_id"] == "car"
     assert _default(result, CONF_CHEMISTRY) is None
 
@@ -216,12 +226,13 @@ async def test_add_a_car_by_hand(hass: HomeAssistant) -> None:
     assert result["data"][CONF_ENTITIES] == {role.value: entity_id for role, entity_id in picked.items()}
 
 
-async def test_two_zaptec_chargers_suggest_nothing(hass: HomeAssistant) -> None:
+async def test_two_zaptec_chargers_suggest_nothing(hass: HomeAssistant, tesla: Tesla) -> None:
     registry = er.async_get(hass)
     for charger in ("c1", "c2"):
         registry.async_get_or_create("sensor", ZAPTEC_DOMAIN, f"{charger}_signed_meter_value_kwh")
 
-    result = await _start(hass, "manual")
+    result = await _start(hass, "tesla")
+    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
 
     assert _suggested(result, Role.WALL_ENERGY) is None
 
@@ -236,8 +247,7 @@ async def test_name_must_give_a_free_car_tag(
         unique_id="another car",
         data={**config_entry.data, CONF_ENTITIES: {Role.LEVEL.value: "sensor.another_car_level"}},
     )
-    result = await _start(hass, "tesla")
-    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
+    result = await _pick_tesla(hass, tesla)
 
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], CAR | {CONF_NAME: name}))
 
@@ -293,10 +303,23 @@ async def test_one_entity_cannot_fill_two_roles(hass: HomeAssistant) -> None:
 async def test_entities_disabled_with_their_device_are_not_offered(hass: HomeAssistant, tesla: Tesla) -> None:
     for entity_id in (ODOMETER, FAST_CHARGER):
         er.async_get(hass).async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.DEVICE)
-    result = await _start(hass, "tesla")
-    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
+    result = await _pick_tesla(hass, tesla)
 
     result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], CAR))
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert _disabled(hass, ODOMETER)
+
+
+async def test_a_charger_entity_cannot_fill_a_car_role(hass: HomeAssistant, tesla: Tesla) -> None:
+    result = await _start(hass, "tesla")
+    result = dict(await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE: tesla.device_id}))
+
+    result = dict(
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {Role.GRID_EXPORT: TESSI_ENTITIES[Role.LEVEL]}
+        )
+    )
+
+    assert result["step_id"] == "charger"
+    assert result["errors"] == {"base": "entity_reused"}
