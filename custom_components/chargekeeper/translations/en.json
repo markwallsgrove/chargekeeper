@@ -68,6 +68,22 @@
         "data": {
           "enable": "Enable them"
         }
+      },
+      "reconfigure": {
+        "title": "Charger and grid",
+        "description": "Pick the charger's entities and the grid export again, such as a charger set up after the car. The car's own entities and its data stay.",
+        "data": {
+          "wall_energy": "Charger energy meter",
+          "current_control": "Charger current control",
+          "charger_switch": "Charger switch",
+          "grid_export": "Grid export"
+        },
+        "data_description": {
+          "wall_energy": "Energy from the wall, to work out charging losses.",
+          "current_control": "For Zaptec, the installation's available current.",
+          "charger_switch": "For Zaptec, the charger's charging switch. Active mode pauses and resumes here, so it never wakes the car.",
+          "grid_export": "Power to the grid in W, positive while exporting. Spare solar charges the car from it."
+        }
       }
     },
     "error": {
@@ -75,10 +91,12 @@
       "missing_entities": "Tesla Fleet has not registered this car's charge level, plugged-in or location entity.",
       "name_empty": "Give the car a name with letters or numbers.",
       "tag_taken": "Another car already has this car tag. Pick another name.",
-      "entity_reused": "Pick a different entity for each role."
+      "entity_reused": "Pick a different entity for each role.",
+      "unknown_entity": "Home Assistant has no such entity for this role."
     },
     "abort": {
-      "already_configured": "This car is already set up."
+      "already_configured": "This car is already set up.",
+      "reconfigure_successful": "The charger's entities are saved."
     }
   },
   "selector": {
