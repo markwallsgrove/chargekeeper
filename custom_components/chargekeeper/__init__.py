@@ -12,7 +12,7 @@ from homeassistant.helpers.llm import async_register_api
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from . import notify, service
+from . import notify, panel, service
 from .chemistry import parse_vin
 from .const import CONF_ENTITIES, DOMAIN, Mode, Role
 from .llm import ChargekeeperAPI
@@ -39,8 +39,9 @@ type ChargekeeperConfigEntry = ConfigEntry[Recorder]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register one LLM API for every car."""
+    """Register one LLM API and the dashboard panel for every car."""
     async_register_api(hass, ChargekeeperAPI(hass))
+    await panel.async_register(hass)
 
     @callback
     def pressed(event: Event[dict[str, Any]]) -> None:

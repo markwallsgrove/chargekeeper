@@ -10,12 +10,15 @@
   ],
   "config_flow": true,
   "dependencies": [
-    "llm"
+    "http",
+    "llm",
+    "panel_custom",
+    "websocket_api"
   ],
   "documentation": "https://github.com/markwallsgrove/chargekeeper",
   "integration_type": "device",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/markwallsgrove/chargekeeper/issues",
   "requirements": [],
-  "version": "0.9.0"
+  "version": "0.10.0"
 }
