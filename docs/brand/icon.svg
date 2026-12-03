@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Chargekeeper: a plug charging from the sun, in Tankkeeper's style. Rendered to custom_components/chargekeeper/brand/. -->
+  <rect x="42" y="56" width="428" height="400" rx="56" fill="#dceef8"/>
+  <circle cx="356" cy="168" r="58" fill="#f8c537"/>
+  <rect x="196" y="98" width="22" height="70" rx="10" fill="#1b1b1b"/>
+  <rect x="294" y="98" width="22" height="70" rx="10" fill="#1b1b1b"/>
+  <path d="M160 160 H352 V236 Q352 314 282 330 V372 H230 V330 Q160 314 160 236 Z" fill="#3fa651"/>
+  <path d="M268 190 L222 252 H254 L242 300 L292 236 H258 Z" fill="#f78b26"/>
+  <path d="M256 372 V404 Q256 430 230 430 H120" fill="none" stroke="#1b1b1b" stroke-width="16" stroke-linecap="round"/>
+  <rect x="42" y="56" width="428" height="400" rx="56" fill="none" stroke="#1f5a82" stroke-width="24"/>
+</svg>
