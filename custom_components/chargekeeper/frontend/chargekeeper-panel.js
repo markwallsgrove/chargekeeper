@@ -179,7 +179,8 @@ export function settingsView(data) {
   <button>Save</button></form>`;
   const solar = data.solar;
   const solarForm = `<form data-tool="set_solar">
-  ${field("forecast", "Forecast entries, comma separated", solar.forecast.join(", "))}
+  ${field("forecast", "Forecast entries, comma separated", solar.forecast.map((f) => f.entry_id).join(", "))}
+  ${solar.forecast.length ? `<p class="muted">${esc(solar.forecast.map((f) => f.title ?? f.entry_id).join(", "))}</p>` : ""}
   ${field("weather", "Weather entity", solar.weather ?? "")}${field("grid_export", "Grid export sensor", solar.grid_export ?? "")}<button>Save</button></form>`;
   const alerts = `<form data-tool="set_calendars">${field("calendars", "Calendars, comma separated", data.needs.calendars.join(", "))}<button>Save</button></form>
   <form data-tool="set_notify">${field("service", "Notify service", car.notify ?? "", 'placeholder="notify.mobile_app_phone"')}<button>Save</button></form>
