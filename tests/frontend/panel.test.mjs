@@ -84,6 +84,14 @@ test("the settings board holds every setting, the tariff, solar, calendars and n
   assert.match(html, /<option selected>flat<\/option>/);
 });
 
+test("the solar form holds the forecast entry ids and names the entries", () => {
+  const forecast = [{ entry_id: "01SSE", title: "SSE" }, { entry_id: "01WSW", title: null }];
+  const html = render("settings", { ...data, solar: { ...data.solar, forecast } }, TZ);
+
+  assert.match(html, /name="forecast" value="01SSE, 01WSW"/);
+  assert.match(html, /SSE, 01WSW/);
+});
+
 test("the settings board works before a tariff is set", () => {
   const html = render("settings", { ...data, status: { ...data.status, tariff: null } }, TZ);
 
