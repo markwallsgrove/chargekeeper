@@ -5,6 +5,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from PIL import Image
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.chargekeeper.const import CONF_CHEMISTRY, CONF_CHEMISTRY_SOURCE, VERSION
@@ -50,3 +51,12 @@ def test_the_user_agent_names_the_released_version() -> None:
     manifest = Path(__file__).parent.parent / "custom_components" / "chargekeeper" / "manifest.json"
 
     assert json.loads(manifest.read_text())["version"] == VERSION
+
+
+def test_brand_icons_have_the_expected_sizes() -> None:
+    brand = Path(__file__).parent.parent / "custom_components" / "chargekeeper" / "brand"
+
+    for name, size in (("icon.png", 256), ("icon@2x.png", 512)):
+        with Image.open(brand / name) as image:
+            assert image.size == (size, size)
+            assert image.mode == "RGBA"
