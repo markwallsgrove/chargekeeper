@@ -1,5 +1,6 @@
 """Add a car: pick its Tesla Fleet device or map its entities, then the charger's, then name the car.
 
+Reconfigure picks the charger's entities again, such as a charger set up after the car.
 Each step stays short enough to fit the dialog: Home Assistant does not always scroll a long form.
 """
 
@@ -26,6 +27,7 @@ import probatio as p
 from . import service
 from .chemistry import Chemistry, ChemistrySource, detect
 from .const import (
+    CHARGER_ROLES,
     CONF_CAPACITY,
     CONF_CHEMISTRY,
     CONF_DEVICE,
@@ -40,8 +42,6 @@ from .const import (
 )
 from .mapping import TESLA_DOMAIN, tesla_entities, tesla_vin, zaptec_entities
 
-# Picked in their own step: the charger's entities and the home's grid export, for spare solar.
-CHARGER_ROLES = (Role.WALL_ENERGY, Role.CURRENT_CONTROL, Role.CHARGER_SWITCH, Role.GRID_EXPORT)
 CAR_ROLES = tuple(role for role in Role if role not in CHARGER_ROLES)
 
 
@@ -121,6 +121,23 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
         charger = zaptec_entities(self.hass)
         schema = dict(_entity_field(role, charger.get(role)) for role in CHARGER_ROLES)
         return self.async_show_form(step_id="charger", data_schema=p.Schema(schema), errors=errors)
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Pick the charger's entities and the grid export again. Zaptec suggests the roles left empty."""
+        car = service.Car.from_entry(self._get_reconfigure_entry())
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                service.set_charger(self.hass, car, _picked(user_input, CHARGER_ROLES))
+            except service.ChargekeeperError as err:
+                errors["base"] = err.key
+            else:
+                return self.async_abort(reason="reconfigure_successful")
+        suggested = zaptec_entities(self.hass) | {
+            role: car.entities[role] for role in CHARGER_ROLES if role in car.entities
+        }
+        schema = dict(_entity_field(role, suggested.get(role)) for role in CHARGER_ROLES)
+        return self.async_show_form(step_id="reconfigure", data_schema=p.Schema(schema), errors=errors)
 
     async def async_step_car(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Name the car, give its usable capacity and confirm the chemistry."""

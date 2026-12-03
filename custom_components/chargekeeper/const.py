@@ -5,7 +5,7 @@ from enum import StrEnum
 DOMAIN = "chargekeeper"
 API_ID = DOMAIN
 API_NAME = "Chargekeeper"
-VERSION = "0.10.1"
+VERSION = "0.11.0"
 
 CONF_NAME = "name"
 CONF_TAG = "tag"
@@ -73,3 +73,6 @@ ROLE_DOMAINS: dict[Role, list[str]] = {
     Role.CHARGER_SWITCH: ["switch"],
     Role.GRID_EXPORT: ["sensor"],
 }
+
+# The charger's entities and the home's grid export: picked in their own step, and changeable after setup.
+CHARGER_ROLES = (Role.WALL_ENERGY, Role.CURRENT_CONTROL, Role.CHARGER_SWITCH, Role.GRID_EXPORT)

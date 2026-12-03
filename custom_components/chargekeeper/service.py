@@ -22,6 +22,7 @@ from . import active, needs, notify, planner, readiness, solar
 from .active import COMMAND_BUDGET, ChargeNow, Command
 from .chemistry import Chemistry, ChemistrySource
 from .const import (
+    CHARGER_ROLES,
     CONF_CALENDARS,
     CONF_CAPACITY,
     CONF_CHEMISTRY,
@@ -36,6 +37,7 @@ from .const import (
     CONF_TAG,
     CONF_TARIFF,
     DOMAIN,
+    ROLE_DOMAINS,
     Mode,
     Role,
 )
@@ -1005,6 +1007,26 @@ def set_solar(
     car = Car.from_entry(entry)
     hass.async_create_task(_recorder(hass, car).async_refresh_sun(car.forecast, car.weather))
     return solar_status(hass, car)
+
+
+def set_charger(hass: HomeAssistant, car: Car, entities: Mapping[Role, str]) -> JsonObjectType:
+    """Map the charger's entities and the home's grid export: each charger role takes the entity given, or none.
+
+    The car reloads to watch them. Its own entities and its data stay.
+    """
+    registry = er.async_get(hass)
+    for role, entity_id in entities.items():
+        known = hass.states.get(entity_id) is not None or registry.async_get(entity_id) is not None
+        if entity_id.split(".")[0] not in ROLE_DOMAINS[role] or not known:
+            raise ChargekeeperError("unknown_entity", f"Home Assistant has no {ROLE_DOMAINS[role][0]} {entity_id}.")
+    mapped = {role: entity_id for role, entity_id in car.entities.items() if role not in CHARGER_ROLES} | {**entities}
+    if len(set(mapped.values())) < len(mapped):
+        raise ChargekeeperError("entity_reused", "Each role needs a different entity.")
+    entry = hass.config_entries.async_get_known_entry(car.entry_id)
+    data = {role.value: entity_id for role, entity_id in mapped.items()}
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_ENTITIES: data})
+    hass.config_entries.async_schedule_reload(entry.entry_id)
+    return {"car": car.name, **{role.value: mapped.get(role) for role in CHARGER_ROLES}}
 
 
 def solar_status(hass: HomeAssistant, car: Car) -> JsonObjectType:

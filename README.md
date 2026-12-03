@@ -11,7 +11,7 @@ A Home Assistant integration that learns how your EV is used and charged, then p
 2. Restart Home Assistant.
 3. Go to Settings → Devices & services → Add integration → Chargekeeper. Add one entry per car.
 
-Pick a Tesla Fleet car and Chargekeeper finds its entities, or map them by hand. Then pick the charger's entities and the grid export, if you have them. It reads the battery chemistry from a Tesla VIN and asks when it cannot tell. It offers to enable entities Home Assistant ships disabled, such as the odometer.
+Pick a Tesla Fleet car and Chargekeeper finds its entities, or map them by hand. Then pick the charger's entities and the grid export, if you have them. To change them later, such as a charger set up after the car, pick Reconfigure on the car or ask your assistant (`set_charger`). It reads the battery chemistry from a Tesla VIN and asks when it cannot tell. It offers to enable entities Home Assistant ships disabled, such as the odometer.
 
 The Chargekeeper panel in the sidebar (admins only) shows the plan, the forecast, needs, usage, battery health and charge sessions, explains the plan and holds the settings.
 

@@ -13,7 +13,7 @@ import probatio as p
 from . import service
 from .active import MIN_LIMIT
 from .chemistry import Chemistry
-from .const import DOMAIN, Mode
+from .const import CHARGER_ROLES, DOMAIN, Mode, Role
 from .tariff import Preset, TariffError, Window, tariff
 
 PROMPT = (
@@ -94,6 +94,14 @@ def set_solar(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     """Choose where the solar forecast comes from."""
     car = service.find_car(hass, data["car"])
     return service.set_solar(hass, car, data["forecast"], data.get("weather"), grid_export=data.get("grid_export"))
+
+
+def set_charger(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """Map the charger's entities and the grid export. A role left out keeps its entity; null unmaps it."""
+    car = service.find_car(hass, data["car"])
+    given = {Role(key): entity_id for key, entity_id in data.items() if key != "car"}
+    chosen = {role: car.entities.get(role) for role in CHARGER_ROLES} | given
+    return service.set_charger(hass, car, {role: entity_id for role, entity_id in chosen.items() if entity_id})
 
 
 def list_needs(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
@@ -370,6 +378,26 @@ SPECS: tuple[Spec, ...] = (
         schema={p.Required("car", description="Name or car tag"): CAR},
         annotations=READ,
         handler=get_solar,
+    ),
+    Spec(
+        name="set_charger",
+        title="Set charger entities",
+        description=(
+            "Map the charger's entities and the home's grid export after the car was added, such as a Zaptec "
+            "installation's available current that appeared later. A role left out keeps its entity; null unmaps it. "
+            "The car reloads; its own entities and its data stay."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Optional("wall_energy", description="The charger's energy meter sensor, in kWh"): p.Any(None, str),
+            p.Optional("current_control", description="A number that sets the charging current in A"): p.Any(None, str),
+            p.Optional("charger_switch", description="The charger's charging switch"): p.Any(None, str),
+            p.Optional(
+                "grid_export", description="A sensor of power to the grid in W, positive while exporting"
+            ): p.Any(None, str),
+        },
+        annotations=CHANGE,
+        handler=set_charger,
     ),
     Spec(
         name="set_solar",
