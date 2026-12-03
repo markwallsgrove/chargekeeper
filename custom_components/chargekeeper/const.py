@@ -5,7 +5,7 @@ from enum import StrEnum
 DOMAIN = "chargekeeper"
 API_ID = DOMAIN
 API_NAME = "Chargekeeper"
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 
 CONF_NAME = "name"
 CONF_TAG = "tag"
@@ -21,6 +21,7 @@ CONF_DEVICE = "device"
 CONF_ENABLE = "enable"
 CONF_MODE = "mode"
 CONF_NOTIFY = "notify"
+CONF_SOLAR = "solar"
 
 MIN_CAPACITY_KWH = 10
 MAX_CAPACITY_KWH = 250
@@ -49,6 +50,8 @@ class Role(StrEnum):
     FAST_CHARGER = "fast_charger"
     ONLINE = "online"
     CHARGER_SWITCH = "charger_switch"
+    # W, positive while the house exports and negative while it imports.
+    GRID_EXPORT = "grid_export"
 
 
 # Chargekeeper cannot learn or plan without these.
@@ -68,4 +71,5 @@ ROLE_DOMAINS: dict[Role, list[str]] = {
     Role.FAST_CHARGER: ["sensor"],
     Role.ONLINE: ["binary_sensor"],
     Role.CHARGER_SWITCH: ["switch"],
+    Role.GRID_EXPORT: ["sensor"],
 }

@@ -26,6 +26,8 @@ from .conftest import CHARGER_SWITCH, CURRENT_CONTROL, TESSI_ENTITIES, TESSI_VIN
 ODOMETER = TESSI_ENTITIES[Role.ODOMETER]
 FAST_CHARGER = TESSI_ENTITIES[Role.FAST_CHARGER]
 CAR = {CONF_NAME: "Tessi", CONF_CAPACITY: 52.5, CONF_CHEMISTRY: "lfp"}
+# The home's grid export, from the solar inverter.
+GRID_EXPORT = "sensor.roof_grid_power"
 
 
 async def _start(hass: HomeAssistant, path: str) -> dict[str, Any]:
@@ -69,6 +71,7 @@ async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> 
                 Role.WALL_ENERGY: WALL_ENERGY,
                 Role.CURRENT_CONTROL: CURRENT_CONTROL,
                 Role.CHARGER_SWITCH: CHARGER_SWITCH,
+                Role.GRID_EXPORT: GRID_EXPORT,
             },
         )
     )
@@ -95,6 +98,7 @@ async def test_add_tessi_from_tesla_fleet(hass: HomeAssistant, tesla: Tesla) -> 
         Role.WALL_ENERGY.value: WALL_ENERGY,
         Role.CURRENT_CONTROL.value: CURRENT_CONTROL,
         Role.CHARGER_SWITCH.value: CHARGER_SWITCH,
+        Role.GRID_EXPORT.value: GRID_EXPORT,
     }
     assert not _disabled(hass, ODOMETER)
     assert not _disabled(hass, FAST_CHARGER)

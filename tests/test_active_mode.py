@@ -1,10 +1,8 @@
-from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
 
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import HomeAssistant
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
@@ -13,7 +11,7 @@ from custom_components.chargekeeper.active import COMMAND_BUDGET, Budget
 from custom_components.chargekeeper.const import CONF_ENTITIES, CONF_MODE, Mode, Role
 from custom_components.chargekeeper.service import Car
 
-from .conftest import CHARGER_SWITCH, TESSI_ENTITIES, Tesla
+from .conftest import CHARGER_SWITCH, TESSI_ENTITIES, Devices, Tesla
 from .test_llm import _call
 from .test_plan_tools import NOW, _plan
 
@@ -29,43 +27,11 @@ MODE = "select.tessi_mode"
 # the top of the 60% band.
 CHARGE_STARTS = NOW + timedelta(hours=6, minutes=30)
 
-Sent = tuple[str, str, object]
-
 
 @pytest.fixture
 async def london(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
     await hass.config.async_set_time_zone("Europe/London")
     freezer.move_to(NOW)
-
-
-@dataclass
-class Devices:
-    """Tessi and the Zaptec charger: each command changes the entity's state, as the real ones do."""
-
-    sent: list[Sent] = field(default_factory=list)
-    fail: bool = False
-
-
-@pytest.fixture
-def devices(hass: HomeAssistant) -> Devices:
-    found = Devices()
-
-    async def switch(call: ServiceCall) -> None:
-        entity_id = call.data["entity_id"]
-        found.sent.append((call.service, entity_id, None))
-        if found.fail:
-            raise HomeAssistantError("Charger is offline")
-        hass.states.async_set(entity_id, "on" if call.service == "turn_on" else "off")
-
-    async def number(call: ServiceCall) -> None:
-        entity_id = call.data["entity_id"]
-        found.sent.append((call.service, entity_id, call.data["value"]))
-        hass.states.async_set(entity_id, str(call.data["value"]))
-
-    hass.services.async_register("switch", "turn_on", switch)
-    hass.services.async_register("switch", "turn_off", switch)
-    hass.services.async_register("number", "set_value", number)
-    return found
 
 
 def _home(hass: HomeAssistant, *, charger: bool) -> None:

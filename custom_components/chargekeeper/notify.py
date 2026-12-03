@@ -160,6 +160,25 @@ def conflict(
     return None
 
 
+def sun_short(
+    name: str, shadow: Sequence[Charge], charges: Sequence[Charge], *, now: datetime, tz: tzinfo
+) -> Notice | None:
+    """A solar charge ended and the plan now books a grid charge for the same need."""
+    ended = {charge.need for charge in shadow if charge.solar and charge.end <= now and charge.need}
+    grid = next((charge for charge in charges if not charge.solar and charge.end > now and charge.need in ended), None)
+    if grid is None:
+        return None
+    start, end = grid.start.astimezone(tz), grid.end.astimezone(tz)
+    return Notice(
+        key=f"sun-short-{grid.need}",
+        title="Sun was short: grid charge booked",
+        message=(
+            f"{name} did not reach {grid.level_to:.0f}% for {grid.label} from the sun. It charges from the grid "
+            f"{start:%a %H:%M}–{end:%H:%M} instead."  # noqa: RUF001
+        ),
+    )
+
+
 def ready(name: str, outcome: str) -> Notice:
     """The car has learned enough for Active mode."""
     return Notice(key=READY_KEY, title=f"{name} is ready for Active mode", message=outcome)

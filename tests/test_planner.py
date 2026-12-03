@@ -22,6 +22,7 @@ from custom_components.chargekeeper.planner import (
     shadow,
 )
 from custom_components.chargekeeper.sessions import ChargeSession
+from custom_components.chargekeeper.solar import Sun
 from custom_components.chargekeeper.tariff import Slot
 from custom_components.chargekeeper.usage import Pattern, Profile, Weekday
 
@@ -102,6 +103,10 @@ def test_an_override_keeps_the_other_defaults() -> None:
         ({"band_high": 101}, "band high"),
         ({"readiness_percentile": 80}, "p80"),
         ({"ready_before_minutes": 300}, "Ready before"),
+        ({"solar_start_w": 99000}, "Solar starts above"),
+        ({"solar_start_minutes": -1}, "Solar starts after"),
+        ({"solar_import_w": 5000}, "import allowed"),
+        ({"solar_margin": -5}, "solar margin"),
     ],
 )
 def test_settings_that_cannot_hold_are_refused(overrides: dict[str, object], message: str) -> None:
@@ -252,8 +257,8 @@ def test_the_cheapest_block_wins_over_the_latest() -> None:
     assert first.end == _at(4, 5)
     assert first.cost == pytest.approx(5.25 * 0.07)
     assert result.flat is False
-    assert "cheapest block" in explain(result)[2].text
-    assert "costs 0.37" in explain(result)[3].text
+    assert "cheapest block" in explain(result)[3].text
+    assert "costs 0.37" in explain(result)[4].text
 
 
 def test_a_flat_tariff_charges_late() -> None:
@@ -263,7 +268,7 @@ def test_a_flat_tariff_charges_late() -> None:
 
     assert result.flat is True
     assert result.charges[0].end == _at(4, 6, 30)
-    assert "Flat tariff" in explain(result)[2].text
+    assert "Flat tariff" in explain(result)[3].text
 
 
 def test_a_need_without_enough_time_falls_short() -> None:
@@ -273,7 +278,7 @@ def test_a_need_without_enough_time_falls_short() -> None:
     assert first.short
     assert (first.start, first.end) == (_at(2, 5), _at(2, 6, 30))
     assert first.energy_kwh == pytest.approx(10.5)
-    assert "falls short" in explain(result)[3].text
+    assert "falls short" in explain(result)[4].text
 
 
 def test_a_full_car_with_no_use_needs_no_charge() -> None:
@@ -283,9 +288,9 @@ def test_a_full_car_with_no_use_needs_no_charge() -> None:
 
     assert result.charges == ()
     assert result.forecast == ((NOW, 80),)
-    assert "No charge this week" in explain(result)[3].text
+    assert "No charge this week" in explain(result)[4].text
     assert "No calibration charge" in explain(result)[1].text
-    assert "No tariff" in explain(result)[2].text
+    assert "No tariff" in explain(result)[3].text
 
 
 def test_a_learning_car_says_so() -> None:
@@ -293,7 +298,7 @@ def test_a_learning_car_says_so() -> None:
 
     steps = explain(plan(_situation(profile=learning)))
 
-    assert [step.title for step in steps] == ["Hard limits", "Need", "Rest from grid", "Charges"]
+    assert [step.title for step in steps] == ["Hard limits", "Need", "Sun first", "Rest from grid", "Charges"]
     assert "Still learning: 5 of 21 days" in steps[0].text
     assert "No regular departure" in steps[1].text
 
@@ -410,3 +415,64 @@ def test_a_full_event_before_calibration_is_due_does_not_replace_it() -> None:
 
     assert result.calibration_replaced_by is None
     assert [need for need in result.needs if need.reason is Reason.CALIBRATION]
+
+
+BATH = _event(_at(7, 16), 55, "Bath")
+
+
+def _sun(day: int, hours: range, kwh: float) -> tuple[Sun, ...]:
+    return tuple(Sun(start=_at(day, hour), kwh=kwh) for hour in hours)
+
+
+def test_an_event_waits_for_sun_that_beats_it_by_the_margin_with_a_grid_fallback() -> None:
+    result = plan(_situation(events=[BATH], sun=_sun(7, range(8, 15), 4.0), export_price=0.15))
+
+    sunlit = result.charges[-1]
+    # The first five sunny hours give 20 kWh against 13.1 kWh: the 30% margin needs 17.1 kWh.
+    assert (sunlit.start, sunlit.end, sunlit.solar, sunlit.surplus_kwh) == (_at(7, 8), _at(7, 13), True, 20.0)
+    assert sunlit.cost == pytest.approx(13.125 * 0.15)
+    (fallback,) = result.fallbacks
+    assert (fallback.start, fallback.end, fallback.need, fallback.solar) == (
+        _at(7, 14, 7) + timedelta(seconds=30),
+        _at(7, 16),
+        "cal-Bath",
+        False,
+    )
+    text = explain(result)[2].text
+    assert "Sat 08:00 to 13:00: forecast surplus gives 20.0 kWh against 13.1 kWh needed, a 52% margin" in text
+    assert "Grid fallback Sat 14:07 to 16:00 stays booked" in text
+    assert "from spare solar" in explain(result)[4].text
+    assert plan(_situation(events=[BATH], sun=_sun(7, range(8, 15), 4.0))).charges[-1].cost is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "why"),
+    [
+        # Six hours of 1.2 kWh is short of the margin.
+        ({"sun": _sun(7, range(8, 15), 1.2)}, "margin"),
+        # Enough sun, but it ends too late for a grid fallback before 16:00.
+        ({"sun": _sun(7, range(9, 15), 3.0)}, "fallback"),
+        # Too little to charge on at the lowest current.
+        ({"sun": _sun(7, range(8, 15), 1.0)}, "margin"),
+        # The car is out that day.
+        ({"sun": _sun(4, range(8, 15), 7.0), "events": [_event(_at(4, 18), 55, "Bath")]}, "away"),
+        # Short of the floor when the sun comes: the morning charge could not finish.
+        (
+            {"sun": _sun(7, range(8, 13), 7.0), "now": _at(7, 6, 55), "level": 10, "events": [_event(_at(7, 18), 55)]},
+            "floor",
+        ),
+    ],
+)
+def test_the_grid_charges_unless_the_sun_beats_the_need_safely(changes: dict[str, object], why: str) -> None:
+    result = plan(_situation(**{"events": [BATH], **changes}))
+
+    assert not any(charge.solar for charge in result.charges), why
+    assert result.fallbacks == ()
+    assert explain(result)[2].text.startswith("No sun window beats a need by the 30% margin")
+
+
+def test_the_sun_step_says_when_solar_is_off_or_has_no_forecast() -> None:
+    off = replace(NO_SOLAR, solar=False)
+
+    assert explain(plan(_situation(sun=_sun(7, range(8, 15), 4.0), settings=off)))[2].text == "Solar charging is off."
+    assert explain(plan(_situation()))[2].text.startswith("No solar forecast, so the grid charges.")

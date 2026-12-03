@@ -38,6 +38,8 @@ from .const import (
 from .mapping import TESLA_DOMAIN, tesla_entities, tesla_vin, zaptec_entities
 
 CHARGER_ROLES = (Role.WALL_ENERGY, Role.CURRENT_CONTROL, Role.CHARGER_SWITCH)
+# Picked beside the Tesla Fleet car: the charger's entities and the home's grid export, for spare solar.
+PICKED_ROLES = (*CHARGER_ROLES, Role.GRID_EXPORT)
 
 
 def _entity_field(role: Role, suggested: str | None = None) -> tuple[p.Marker, EntitySelector]:
@@ -80,7 +82,7 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._abort_if_unique_id_configured()
                     if service.mapped_level_taken(self.hass, entities):
                         return self.async_abort(reason="already_configured")
-                    self._entities = entities | _picked(user_input, CHARGER_ROLES)
+                    self._entities = entities | _picked(user_input, PICKED_ROLES)
                     self._detected = detect(vin)
                     self._name = device.name_by_user or device.name
                     return await self.async_step_car()
@@ -88,7 +90,7 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
         charger = zaptec_entities(self.hass)
         schema = {
             p.Required(CONF_DEVICE): DeviceSelector(DeviceSelectorConfig(integration=TESLA_DOMAIN)),
-            **dict(_entity_field(role, charger.get(role)) for role in CHARGER_ROLES),
+            **dict(_entity_field(role, charger.get(role)) for role in PICKED_ROLES),
         }
         return self.async_show_form(step_id="tesla", data_schema=p.Schema(schema), errors=errors)
 
