@@ -1,0 +1,403 @@
+{
+  "status": {
+    "cars": [
+      {
+        "name": "Tessi",
+        "tag": "#tessi",
+        "usable_capacity_kwh": 52.5,
+        "chemistry": "lfp",
+        "chemistry_source": "vin",
+        "mode": "passive",
+        "notify": null,
+        "entities": {
+          "level": {
+            "entity_id": "sensor.driveway_tessi_battery_level",
+            "state": "64",
+            "enabled": true
+          },
+          "charge_limit": {
+            "entity_id": "number.driveway_tessi_charge_limit",
+            "state": "80",
+            "enabled": true
+          },
+          "charge_switch": {
+            "entity_id": "switch.driveway_tessi_charge",
+            "state": "on",
+            "enabled": true
+          },
+          "plugged_in": {
+            "entity_id": "binary_sensor.driveway_tessi_charge_cable",
+            "state": "on",
+            "enabled": true
+          },
+          "location": {
+            "entity_id": "device_tracker.driveway_tessi_location",
+            "state": "on",
+            "enabled": true
+          },
+          "odometer": {
+            "entity_id": "sensor.driveway_tessi_odometer",
+            "state": null,
+            "enabled": false
+          },
+          "charging_state": {
+            "entity_id": "sensor.driveway_tessi_charging",
+            "state": "on",
+            "enabled": true
+          },
+          "energy_added": {
+            "entity_id": "sensor.driveway_tessi_charge_energy_added",
+            "state": "on",
+            "enabled": true
+          },
+          "fast_charger": {
+            "entity_id": "sensor.driveway_tessi_fast_charger_type",
+            "state": null,
+            "enabled": false
+          },
+          "online": {
+            "entity_id": "binary_sensor.driveway_tessi_status",
+            "state": "on",
+            "enabled": true
+          },
+          "wall_energy": {
+            "entity_id": "sensor.zaptec_go_energy_meter",
+            "state": null,
+            "enabled": true
+          }
+        },
+        "tariff": {
+          "preset": "flat",
+          "price": 0.256,
+          "windows": [],
+          "price_entities": [],
+          "export_price": 0.0
+        },
+        "settings": {
+          "reserve_floor": 20.0,
+          "band_low": 30.0,
+          "band_high": 60.0,
+          "readiness_percentile": 90,
+          "calibration": true,
+          "ready_before_minutes": 60,
+          "solar": true,
+          "solar_start_w": 1400.0,
+          "solar_start_minutes": 10,
+          "solar_import_w": 300.0,
+          "solar_margin": 30.0
+        }
+      }
+    ]
+  },
+  "plan": {
+    "car": "Tessi",
+    "mode": "passive",
+    "planned_at": "2026-12-01T20:00:00+00:00",
+    "level": 64.0,
+    "charge_limit": "80",
+    "pattern": "learning",
+    "ready_level": 30.0,
+    "margin_percent": 0.0,
+    "settings": {
+      "reserve_floor": 20.0,
+      "band_low": 30.0,
+      "band_high": 60.0,
+      "readiness_percentile": 90,
+      "calibration": true,
+      "ready_before_minutes": 60,
+      "solar": true,
+      "solar_start_w": 1400.0,
+      "solar_start_minutes": 10,
+      "solar_import_w": 300.0,
+      "solar_margin": 30.0
+    },
+    "calibration_due": "2026-12-01T20:00:00+00:00",
+    "calibration_replaced_by": null,
+    "unit": "per kWh",
+    "needs": [
+      {
+        "key": "calibration-2026-12-02",
+        "reason": "calibration",
+        "label": "Weekly calibration charge",
+        "ready_by": "2026-12-02T07:00:00+00:00",
+        "level": 100.0
+      },
+      {
+        "key": "morning-2026-12-02",
+        "reason": "morning",
+        "label": "Ready Wednesday morning",
+        "ready_by": "2026-12-02T07:00:00+00:00",
+        "level": 30.0
+      },
+      {
+        "key": "morning-2026-12-03",
+        "reason": "morning",
+        "label": "Ready Thursday morning",
+        "ready_by": "2026-12-03T07:00:00+00:00",
+        "level": 30.0
+      },
+      {
+        "key": "morning-2026-12-04",
+        "reason": "morning",
+        "label": "Ready Friday morning",
+        "ready_by": "2026-12-04T07:00:00+00:00",
+        "level": 30.0
+      },
+      {
+        "key": "morning-2026-12-05",
+        "reason": "morning",
+        "label": "Ready Saturday morning",
+        "ready_by": "2026-12-05T07:00:00+00:00",
+        "level": 30.0
+      },
+      {
+        "key": "need-added",
+        "reason": "event",
+        "label": "Oxford - Gran's",
+        "ready_by": "2026-12-05T08:00:00+00:00",
+        "level": 75.9
+      },
+      {
+        "key": "morning-2026-12-06",
+        "reason": "morning",
+        "label": "Ready Sunday morning",
+        "ready_by": "2026-12-06T07:00:00+00:00",
+        "level": 30.0
+      },
+      {
+        "key": "morning-2026-12-07",
+        "reason": "morning",
+        "label": "Ready Monday morning",
+        "ready_by": "2026-12-07T07:00:00+00:00",
+        "level": 30.0
+      },
+      {
+        "key": "morning-2026-12-08",
+        "reason": "morning",
+        "label": "Ready Tuesday morning",
+        "ready_by": "2026-12-08T07:00:00+00:00",
+        "level": 30.0
+      }
+    ],
+    "skipped": [],
+    "charges": [
+      {
+        "start": "2026-12-02T04:16:58.453853+00:00",
+        "end": "2026-12-02T07:00:00+00:00",
+        "level_from": 64.0,
+        "level_to": 100.0,
+        "energy_kwh": 18.26,
+        "cost": 5.24,
+        "for": "Weekly calibration charge",
+        "need": "calibration-2026-12-02",
+        "short": false,
+        "solar": false
+      }
+    ],
+    "forecast": [
+      {
+        "at": "2026-12-01T20:00:00+00:00",
+        "level": 64.0
+      },
+      {
+        "at": "2026-12-02T04:16:58.453853+00:00",
+        "level": 64.0
+      },
+      {
+        "at": "2026-12-02T07:00:00+00:00",
+        "level": 100.0
+      }
+    ],
+    "shadow": [],
+    "charge_now": null,
+    "commands_today": {
+      "used": 0,
+      "budget": 30
+    },
+    "readiness": {
+      "days_learned": 0,
+      "window_days": 28,
+      "ready_for_active": false,
+      "days": 0,
+      "ready_days": 0,
+      "hours_above_band": 0,
+      "planned_hours_above_band": 0,
+      "less_time_above_band_percent": null,
+      "summary": "Only 0 of 28 days are learned, so departures are still guesses."
+    }
+  },
+  "explain": {
+    "car": "Tessi",
+    "planned_at": "2026-12-01T20:00:00+00:00",
+    "replans": "when the prices, the charge level, the car's use, the solar forecast or the hour change",
+    "steps": [
+      {
+        "title": "Hard limits",
+        "text": "Never below the 30% ready floor (20% reserve + 0% for a p90 day). Stay in the 30 to 60% health band, except for calibration and event needs. Still learning: 0 of 21 days, so the margin may move."
+      },
+      {
+        "title": "Need",
+        "text": "No regular departure, so the car is at the ready floor by 07:00 each morning. Event needs: Oxford - Gran's 76% by Sat 08:00. Weekly calibration to 100% finishes Wed 07:00, just before it is needed."
+      },
+      {
+        "title": "Sun first",
+        "text": "No solar forecast, so the grid charges. Map a grid export sensor and a forecast with set_solar."
+      },
+      {
+        "title": "Rest from grid",
+        "text": "Flat tariff, so every slot costs the same: charge as late as possible."
+      },
+      {
+        "title": "Charges",
+        "text": "Wed 04:16 to 07:00: 64% → 100%, 18.3 kWh, costs 5.24 (Weekly calibration charge)."
+      },
+      {
+        "title": "Passive mode",
+        "text": "Passive mode: Chargekeeper only plans and records each plan. The car still follows its own limit (80%)."
+      }
+    ]
+  },
+  "usage": {
+    "car": "Tessi",
+    "days_learned": 0,
+    "window_days": 28,
+    "pattern": "learning",
+    "daily_use_p90_percent": null,
+    "daily_use_p90_kwh": null,
+    "kwh_per_km": null,
+    "next_departure": null,
+    "away_since": null,
+    "departures": {
+      "monday": {
+        "usual": null,
+        "departed_on": 0,
+        "days": 0,
+        "spread_minutes": null,
+        "regular": false
+      },
+      "tuesday": {
+        "usual": null,
+        "departed_on": 0,
+        "days": 0,
+        "spread_minutes": null,
+        "regular": false
+      },
+      "wednesday": {
+        "usual": null,
+        "departed_on": 0,
+        "days": 0,
+        "spread_minutes": null,
+        "regular": false
+      },
+      "thursday": {
+        "usual": null,
+        "departed_on": 0,
+        "days": 0,
+        "spread_minutes": null,
+        "regular": false
+      },
+      "friday": {
+        "usual": null,
+        "departed_on": 0,
+        "days": 0,
+        "spread_minutes": null,
+        "regular": false
+      },
+      "saturday": {
+        "usual": null,
+        "departed_on": 0,
+        "days": 0,
+        "spread_minutes": null,
+        "regular": false
+      },
+      "sunday": {
+        "usual": null,
+        "departed_on": 0,
+        "days": 0,
+        "spread_minutes": null,
+        "regular": false
+      }
+    }
+  },
+  "health": {
+    "car": "Tessi",
+    "usable_capacity_kwh": 50.7,
+    "new_capacity_kwh": 52.5,
+    "state_of_health_percent": 96.6,
+    "sessions_used": 3,
+    "min_rise_percent": 10
+  },
+  "sessions": {
+    "car": "Tessi",
+    "in_progress": null,
+    "sessions": [
+      {
+        "started_at": "2026-12-01T18:10:00+00:00",
+        "ended_at": "2026-12-01T19:22:00+00:00",
+        "location": "home",
+        "current": null,
+        "level_before": 64,
+        "level_after": 80,
+        "energy_added_kwh": 8.14,
+        "wall_energy_kwh": 9.01,
+        "efficiency": 0.9,
+        "capacity_kwh": 50.9
+      },
+      {
+        "started_at": "2026-11-28T14:04:00+00:00",
+        "ended_at": "2026-11-28T14:31:00+00:00",
+        "location": "Supercharger",
+        "current": null,
+        "level_before": 31,
+        "level_after": 72,
+        "energy_added_kwh": 20.8,
+        "wall_energy_kwh": null,
+        "efficiency": null,
+        "capacity_kwh": 50.7
+      },
+      {
+        "started_at": "2026-11-25T17:13:00+00:00",
+        "ended_at": "2026-11-25T19:13:00+00:00",
+        "location": "home",
+        "current": null,
+        "level_before": 53,
+        "level_after": 80,
+        "energy_added_kwh": 13.32,
+        "wall_energy_kwh": 15.12,
+        "efficiency": 0.88,
+        "capacity_kwh": 49.3
+      }
+    ]
+  },
+  "solar": {
+    "car": "Tessi",
+    "on": true,
+    "grid_export": null,
+    "export_w": null,
+    "forecast": [],
+    "weather": null,
+    "learned_hours": 0,
+    "sun": [],
+    "surplus_since": null,
+    "low_since": null
+  },
+  "needs": {
+    "car": "Tessi",
+    "tag": "#tessi",
+    "calendars": [],
+    "kwh_per_km": 0.165,
+    "winter_factor": 1.1,
+    "needs": [
+      {
+        "id": "need-added",
+        "source": "manual",
+        "label": "Oxford - Gran's",
+        "at": "2026-12-05T09:00:00+00:00",
+        "ready_by": "2026-12-05T08:00:00+00:00",
+        "level": 75.9,
+        "basis": "172 km asked"
+      }
+    ],
+    "ignored": []
+  }
+}

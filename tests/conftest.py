@@ -46,8 +46,13 @@ class Tesla:
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Let Home Assistant load Chargekeeper from custom_components."""
+def auto_enable_custom_integrations(enable_custom_integrations: None, hass: HomeAssistant) -> None:
+    """Let Home Assistant load Chargekeeper from custom_components.
+
+    The frontend's built files are not installed for tests, so it counts as loaded: the panel only adds itself to
+    the frontend's list of panels.
+    """
+    hass.config.components.add("frontend")
 
 
 @pytest.fixture

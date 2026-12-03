@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Every check CI runs, in the same order. Run it from the repo root with the venv active.
+# Every check CI runs, in the same order. Run it from the repo root with the venv active. Needs Node for the panel.
 set -euo pipefail
 ruff format --check .
 ruff check .
 mypy custom_components tests
 pytest
+node --test tests/frontend/
