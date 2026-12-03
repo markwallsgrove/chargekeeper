@@ -1,4 +1,7 @@
-"""Add a car: pick its Tesla Fleet device or map its entities, then name it and confirm the chemistry."""
+"""Add a car: pick its Tesla Fleet device or map its entities, then the charger's, then name the car.
+
+Each step stays short enough to fit the dialog: Home Assistant does not always scroll a long form.
+"""
 
 from collections.abc import Mapping
 from typing import Any
@@ -37,9 +40,9 @@ from .const import (
 )
 from .mapping import TESLA_DOMAIN, tesla_entities, tesla_vin, zaptec_entities
 
-CHARGER_ROLES = (Role.WALL_ENERGY, Role.CURRENT_CONTROL, Role.CHARGER_SWITCH)
-# Picked beside the Tesla Fleet car: the charger's entities and the home's grid export, for spare solar.
-PICKED_ROLES = (*CHARGER_ROLES, Role.GRID_EXPORT)
+# Picked in their own step: the charger's entities and the home's grid export, for spare solar.
+CHARGER_ROLES = (Role.WALL_ENERGY, Role.CURRENT_CONTROL, Role.CHARGER_SWITCH, Role.GRID_EXPORT)
+CAR_ROLES = tuple(role for role in Role if role not in CHARGER_ROLES)
 
 
 def _entity_field(role: Role, suggested: str | None = None) -> tuple[p.Marker, EntitySelector]:
@@ -69,7 +72,7 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_menu(step_id="user", menu_options=["tesla", "manual"])
 
     async def async_step_tesla(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Pick the car's Tesla Fleet device and the charger's entities."""
+        """Pick the car's Tesla Fleet device."""
         errors: dict[str, str] = {}
         if user_input is not None:
             device = dr.async_get(self.hass).async_get(user_input[CONF_DEVICE])
@@ -82,33 +85,42 @@ class ChargekeeperConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._abort_if_unique_id_configured()
                     if service.mapped_level_taken(self.hass, entities):
                         return self.async_abort(reason="already_configured")
-                    self._entities = entities | _picked(user_input, PICKED_ROLES)
+                    self._entities = entities
                     self._detected = detect(vin)
                     self._name = device.name_by_user or device.name
-                    return await self.async_step_car()
+                    return await self.async_step_charger()
                 errors[CONF_DEVICE] = "missing_entities"
-        charger = zaptec_entities(self.hass)
-        schema = {
-            p.Required(CONF_DEVICE): DeviceSelector(DeviceSelectorConfig(integration=TESLA_DOMAIN)),
-            **dict(_entity_field(role, charger.get(role)) for role in PICKED_ROLES),
-        }
+        schema = {p.Required(CONF_DEVICE): DeviceSelector(DeviceSelectorConfig(integration=TESLA_DOMAIN))}
         return self.async_show_form(step_id="tesla", data_schema=p.Schema(schema), errors=errors)
 
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Map each entity by hand."""
+        """Map the car's entities by hand."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            entities = _picked(user_input, tuple(Role))
+            entities = _picked(user_input, CAR_ROLES)
             if len(set(entities.values())) < len(entities):
                 errors["base"] = "entity_reused"
             elif service.mapped_level_taken(self.hass, entities):
                 return self.async_abort(reason="already_configured")
             else:
                 self._entities = entities
+                return await self.async_step_charger()
+        schema = dict(_entity_field(role) for role in CAR_ROLES)
+        return self.async_show_form(step_id="manual", data_schema=p.Schema(schema), errors=errors)
+
+    async def async_step_charger(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Pick the charger's entities and the home's grid export, if the Owner has them."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            entities = self._entities | _picked(user_input, CHARGER_ROLES)
+            if len(set(entities.values())) < len(entities):
+                errors["base"] = "entity_reused"
+            else:
+                self._entities = entities
                 return await self.async_step_car()
         charger = zaptec_entities(self.hass)
-        schema = dict(_entity_field(role, charger.get(role)) for role in Role)
-        return self.async_show_form(step_id="manual", data_schema=p.Schema(schema), errors=errors)
+        schema = dict(_entity_field(role, charger.get(role)) for role in CHARGER_ROLES)
+        return self.async_show_form(step_id="charger", data_schema=p.Schema(schema), errors=errors)
 
     async def async_step_car(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Name the car, give its usable capacity and confirm the chemistry."""
