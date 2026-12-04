@@ -17,6 +17,7 @@ from .conftest import Devices, Tesla
 from .test_active_mode import CHARGE_STARTS, LEVEL, ONLINE, _at, _entry
 from .test_llm import _call
 from .test_plan_tools import NOW
+from .test_tariff_tools import RATES
 
 
 @pytest.fixture
@@ -56,7 +57,7 @@ async def test_active_mode_logs_each_plan_and_what_it_sent(
     await _at(hass, freezer, 6.5 * 60)
 
     started = (
-        6,
+        7,
         "act",
         "Started charging at 40%, aiming for 100%",
         (
@@ -83,7 +84,7 @@ async def test_active_mode_logs_each_plan_and_what_it_sent(
     assert data["total"] == len(plans)
     assert await _log(hass, since=(CHARGE_STARTS + timedelta(minutes=1)).isoformat()) == []
     # A folded entry is announced again with its number, so a listener sees each run.
-    assert [event.data["summary"] for event in events if event.data["seq"] == 6] == [started[2]]
+    assert [event.data["summary"] for event in events if event.data["seq"] == 7] == [started[2]]
 
 
 @pytest.mark.usefixtures("active")
@@ -251,6 +252,45 @@ async def test_a_day_costs_its_home_charging_at_the_tariff(
         "9.0 kWh at home (planned 27.0), 0 h above 60%, 0 h below 20%, 0 Tesla commands",
         "9.0 kWh at home, cost 2.50, 0 h above 60%, 0 h below 20%, 1 Tesla command",
     ]
+
+
+@pytest.mark.parametrize(("rates_from", "cost"), [(0, "cost 2.00"), (1, None)])
+async def test_a_day_costs_entity_prices_only_where_the_rates_reach(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    active: MockConfigEntry,
+    rates_from: int,
+    cost: str | None,
+) -> None:
+    # Scored after midnight, a price sensor states the price then, not the price while the car charged.
+    rates = [{"start": NOW + timedelta(hours=rates_from), "end": NOW + timedelta(hours=4), "value_inc_vat": 0.2}]
+    hass.states.async_set(RATES, "2026-12-01T00:00:00+00:00", {"rates": rates})
+    hass.states.async_set("sensor.unit_rate", "0.5")
+    error, data = await _call(
+        hass,
+        "set_tariff",
+        {"car": "Tessi", "preset": "price_entities", "price": 0.3, "price_entities": [RATES, "sensor.unit_rate"]},
+    )
+    assert not error, data
+    recorder = active.runtime_data
+    recorder.history = replace(recorder.history, sessions=(_session(2, 10),))
+
+    await _at(hass, freezer, 4 * 60 + 5)
+
+    detail = next(detail for _, _, summary, detail in await _log(hass, kind="outcome") if summary.startswith("Day"))
+    assert (cost in detail) if cost else ("cost" not in detail.replace("planned", ""))
+
+
+async def test_a_run_after_midnight_starts_a_new_entry(hass: HomeAssistant, passive: MockConfigEntry) -> None:
+    # Each day counts the commands it sent, and a day is scored once, just after it ends.
+    log = passive.runtime_data.decisions
+    sent = {"sent": [{"role": "charge_limit", "value": 80, "error": "Car is offline"}]}
+    act = Draft(kind=Kind.ACT, summary="Changed limit 80%", detail="Sent: limit 80% ✗", data=sent)
+    midnight = NOW.replace(hour=0) + timedelta(days=1)
+
+    runs = [log.add(act, midnight + timedelta(minutes=minutes)) for minutes in (-10, -5, 0, 5)]
+
+    assert [(run.seq - runs[0].seq, run.repeats) for run in runs] == [(0, 1), (0, 2), (1, 1), (1, 2)]
 
 
 async def test_text_that_a_spreadsheet_would_run_is_exported_as_text(

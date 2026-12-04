@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 import io
 import logging
+import math
 from statistics import median
 from typing import Any
 import uuid
@@ -503,6 +504,12 @@ def price_slots(hass: HomeAssistant, car: Car, start: datetime, end: datetime) -
     tariff = car.tariff
     if not tariff.price_entities:
         return scheduled_slots(tariff, start, end, dt_util.get_default_time_zone())
+    rates, price = _entity_prices(hass, tariff)
+    return forecast_slots(rates, start, end, price)
+
+
+def _entity_prices(hass: HomeAssistant, tariff: Tariff) -> tuple[list[Mapping[str, Any]], float]:
+    """The rates the price entities list, and the price outside them."""
     # A plain price sensor states the price now; Chargekeeper assumes it holds until a forecast says otherwise.
     price = tariff.price
     rates: list[Mapping[str, Any]] = []
@@ -516,7 +523,19 @@ def price_slots(hass: HomeAssistant, car: Car, start: datetime, end: datetime) -
             price = float(state.state)
         except ValueError:
             continue
-    return forecast_slots(rates, start, end, price)
+    return rates, price
+
+
+def _past_slots(hass: HomeAssistant, car: Car, start: datetime, end: datetime) -> list[Slot] | None:
+    """The prices from start to end as they were. None when the price entities' rates leave a gap.
+
+    A price sensor states the price now, which says nothing of the price earlier.
+    """
+    if car.tariff is None or not car.tariff.price_entities:
+        return price_slots(hass, car, start, end)
+    rates, _ = _entity_prices(hass, car.tariff)
+    slots = forecast_slots(rates, start, end, math.nan)
+    return None if any(math.isnan(slot.price) for slot in slots) else slots
 
 
 def slot_json(slot: Slot) -> JsonObjectType:
@@ -1104,7 +1123,8 @@ def _cost(hass: HomeAssistant, car: Car, home: list[ChargeSession]) -> float | N
         if (wall := session.wall_energy_kwh) is None or hours <= 0:
             return None
         try:
-            slots = price_slots(hass, car, session.started_at, session.ended_at)
+            if (slots := _past_slots(hass, car, session.started_at, session.ended_at)) is None:
+                return None
             total += block_cost(slots, session.started_at, session.ended_at, wall / hours)
         except ChargekeeperError, TariffError:
             return None
