@@ -5,6 +5,11 @@ const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"
 const VIEWS = ["main", "explain", "settings", "sessions", "decisions"];
 const KINDS = { All: null, Plans: "plan", Actions: "act", "Held back": "held", Outcomes: "outcome" };
 const RANGES = { 7: "Last 7 days", 30: "Last 30 days", 365: "Last year" };
+const COUNTS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const TICK_MS = 15 * 60 * 1000;
+// The forecast chart's drawing area inside its 1000 × 210 viewBox: room on the left for the axis, above for charge labels.
+const PLOT = { left: 40, right: 990, top: 26, bottom: 180 };
 
 export function esc(value) {
   return String(value ?? "").replace(
@@ -25,6 +30,28 @@ export function when(iso, timeZone) {
   });
 }
 
+// One formatter per time zone: building one is slow, and the forecast asks for every 15-minute tick of the week.
+const FORMATTERS = new Map();
+
+// The weekday, day of month, hour and minute at an instant in the Owner's time zone.
+function localParts(ms, timeZone) {
+  if (!FORMATTERS.has(timeZone)) {
+    FORMATTERS.set(
+      timeZone,
+      new Intl.DateTimeFormat("en-GB", {
+        weekday: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        hourCycle: "h23",
+        timeZone,
+      }),
+    );
+  }
+  const parts = FORMATTERS.get(timeZone).formatToParts(ms);
+  return Object.fromEntries(parts.map((p) => [p.type, p.value]));
+}
+
 function card(title, body, extra = "") {
   return `<section class="card"><h2>${esc(title)}${extra}</h2>${body}</section>`;
 }
@@ -34,12 +61,11 @@ export function header(car, plan, view) {
     (name) =>
       `<button class="tab${name === view ? " on" : ""}" data-view="${name}">${name[0].toUpperCase()}${name.slice(1)}</button>`,
   ).join("");
-  const mode = ["passive", "active"]
-    .map((m) => `<button class="mode${m === car.mode ? " on" : ""}" data-mode="${m}">${m === "passive" ? "Passive" : "Active"}</button>`)
-    .join("");
+  const active = car.mode === "active";
+  const mode = `<button class="switch" role="switch" aria-checked="${active}" data-mode="${active ? "passive" : "active"}"><span class="track"></span>Active</button>`;
   return `<header>
   <div><h1>${esc(car.name)}</h1><p class="muted">${esc(car.tag)} · ${esc(car.chemistry.toUpperCase().replace("_", "/"))} · ${car.usable_capacity_kwh} kWh · ${plan.readiness.days_learned} of ${plan.readiness.window_days} days learned</p></div>
-  <div class="toggle">${mode}</div>
+  ${mode}
 </header><nav>${tabs}</nav>${
     car.mode === "passive"
       ? `<p class="banner">Passive: Chargekeeper only plans. ${esc(plan.readiness.summary)}</p>`
@@ -56,7 +82,8 @@ export function nowCard(plan, timeZone) {
   <span class="floor" style="left:${plan.ready_level}%"></span></div>`;
   return card(
     "Now",
-    `<p class="big">${pct(plan.level)}</p>${seen}${bar}<p class="muted">Health band ${pct(s.band_low)}–${pct(s.band_high)} · ready floor ${pct(plan.ready_level)} · charge limit ${esc(plan.charge_limit ?? "–")}%</p>`,
+    `<p class="big">${pct(plan.level)}</p>${seen}${bar}<p class="muted">Health band ${pct(s.band_low)}–${pct(s.band_high)} · ready floor ${pct(plan.ready_level)}</p>`,
+    ` <span class="note">charge limit ${esc(plan.charge_limit ?? "–")}%</span>`,
   );
 }
 
@@ -64,36 +91,106 @@ export function chargesCard(plan, timeZone) {
   const rows = plan.charges.length
     ? plan.charges
         .map(
-          (c) => `<li class="${c.solar ? "solar" : "grid"}"><span>${when(c.start, timeZone)} → ${when(c.end, timeZone)}</span>
+          (c) => `<li class="${c.solar ? "solar" : "grid-charge"}"><span>${when(c.start, timeZone)} → ${sameDay(c.start, c.end, timeZone) ? clock(c.end, timeZone) : when(c.end, timeZone)}</span>
   <span>${pct(c.level_from)} → ${pct(c.level_to)} · ${kwh(c.energy_kwh)}${c.cost == null ? "" : ` · ${c.cost.toFixed(2)}`}</span>
-  <span class="muted">${c.solar ? "Solar" : "Grid"} · ${esc(c.for)}${c.short ? " · short" : ""}</span></li>`,
+  <span class="tag">${c.solar ? "Solar" : "Grid"} · ${esc(c.for)}${c.short ? " · short" : ""}</span></li>`,
         )
         .join("")
     : `<li class="muted">No charges needed this week.</li>`;
   return card("Next charges", `<ul class="list">${rows}</ul>`, ` <a href="#" data-view="explain">Why this plan →</a>`);
 }
 
-export function forecastChart(plan) {
-  const points = plan.forecast;
-  if (points.length < 2) return card("7-day forecast", `<p class="muted">No forecast yet.</p>`);
-  const t0 = Date.parse(points[0].at);
-  const span = Math.max(Date.parse(points.at(-1).at) - t0, 1);
-  const x = (iso) => ((Date.parse(iso) - t0) / span) * 700;
-  const y = (level) => 200 - level * 2;
+function sameDay(a, b, timeZone) {
+  const [first, second] = [a, b].map((iso) => localParts(Date.parse(iso), timeZone));
+  return first.weekday === second.weekday && first.day === second.day;
+}
+
+// The forecast's level at a time: points are sorted, and a use is two points at one time, before and after.
+function levelAt(points, t) {
+  let before = points[0];
+  for (const point of points) {
+    if (point.t > t) return before.level + ((t - before.t) / (point.t - before.t)) * (point.level - before.level);
+    before = point;
+  }
+  return before.level;
+}
+
+const FORECAST_LEGEND = `<div class="legend">
+  <span><i class="key line"></i>Predicted level</span>
+  <span><i class="key band"></i>Health band: keep the battery here</span>
+  <span><i class="key floor"></i>Ready floor: never go below</span>
+  <span><i class="key solar"></i>Solar charge</span>
+  <span><i class="key grid-charge"></i>Grid charge</span>
+  <span><i class="key need"></i>Need</span></div>`;
+
+function chargesSentence(charges) {
+  const total = charges.length;
+  if (!total) return "No charges planned.";
+  const solar = charges.filter((c) => c.solar).length;
+  const planned = `${COUNTS[total] ?? total} charge${total === 1 ? "" : "s"} planned`;
+  if (!solar) return `${planned}.`;
+  if (solar === total) return `${planned}, ${total === 1 ? "from" : "all from"} solar.`;
+  return `${planned}, ${(COUNTS[solar] ?? String(solar)).toLowerCase()} from solar.`;
+}
+
+export function forecastCard(plan, timeZone) {
+  if (plan.forecast.length < 2) return card("Next 7 days", `<p class="muted">No forecast yet.</p>`);
+  const points = plan.forecast.map((p) => ({ t: Date.parse(p.at), level: p.level }));
+  const t0 = points[0].t;
+  const end = t0 + WEEK_MS;
+  // The forecast ends at its last change; the level holds from there.
+  if (points.at(-1).t < end) points.push({ t: end, level: points.at(-1).level });
+  const x = (t) => PLOT.left + ((Math.min(t, end) - t0) / WEEK_MS) * (PLOT.right - PLOT.left);
+  const y = (level) => PLOT.bottom - (level / 100) * (PLOT.bottom - PLOT.top);
+  const labelX = (t) => Math.min(Math.max(x(t), PLOT.left + 40), PLOT.right - 40);
   const s = plan.settings;
-  const line = points.map((p) => `${x(p.at).toFixed(1)},${y(p.level).toFixed(1)}`).join(" ");
-  const marks = plan.charges
-    .map(
-      (c) =>
-        `<rect class="${c.solar ? "solar" : "grid"}" x="${x(c.start).toFixed(1)}" y="196" width="${Math.max(x(c.end) - x(c.start), 2).toFixed(1)}" height="4"/>`,
-    )
-    .join("");
+  const floor = plan.ready_level;
+  const low = points.reduce((lowest, p) => (p.level < lowest.level ? p : lowest));
+  const lowIsNow = low.t === t0;
+
+  const svg = [];
+  for (const level of [0, 50, 100]) {
+    svg.push(`<line class="rule" x1="${PLOT.left}" x2="${PLOT.right}" y1="${y(level)}" y2="${y(level)}"/><text x="${PLOT.left - 8}" y="${y(level) + 4}" text-anchor="end">${level}%</text>`);
+  }
+  svg.push(`<rect class="band" x="${PLOT.left}" y="${y(s.band_high)}" width="${PLOT.right - PLOT.left}" height="${y(s.band_low) - y(s.band_high)}"/>`);
+  svg.push(`<text x="${x(t0)}" y="${PLOT.bottom + 18}">Now</text>`);
+  for (let t = Math.ceil(t0 / TICK_MS) * TICK_MS; t < end; t += TICK_MS) {
+    const local = localParts(t, timeZone);
+    const [hour, minute] = [Number(local.hour), Number(local.minute)];
+    if (hour === 0 && minute === 0) svg.push(`<line class="rule" x1="${x(t)}" x2="${x(t)}" y1="${PLOT.top}" y2="${PLOT.bottom}"/>`);
+    // Day names sit at noon, clear of the Now label.
+    if (hour === 12 && minute === 0 && x(t) > x(t0) + 40) svg.push(`<text x="${x(t)}" y="${PLOT.bottom + 18}" text-anchor="middle">${local.weekday}</text>`);
+  }
+  for (const c of plan.charges) {
+    const [start, stop] = [Date.parse(c.start), Date.parse(c.end)];
+    svg.push(`<rect class="${c.solar ? "solar" : "grid-charge"}" x="${x(start)}" y="${PLOT.top}" width="${Math.max(x(stop) - x(start), 2)}" height="${PLOT.bottom - PLOT.top}"/>`);
+    svg.push(`<text class="label" x="${labelX((start + stop) / 2)}" y="${PLOT.top - 8}" text-anchor="middle">${c.solar ? "Solar" : "Grid"} +${Math.round(c.level_to - c.level_from)}%</text>`);
+  }
+  svg.push(`<line class="floor" x1="${PLOT.left}" x2="${PLOT.right}" y1="${y(floor)}" y2="${y(floor)}"/><text class="floor" x="${PLOT.right}" y="${y(floor) + 14}" text-anchor="end">Ready floor ${pct(floor)}</text>`);
+  const line = points.map((p) => `${x(p.t).toFixed(1)},${y(p.level).toFixed(1)}`).join(" ");
+  svg.push(`<polygon class="area" points="${x(t0)},${PLOT.bottom} ${line} ${x(end)},${PLOT.bottom}"/><polyline class="level" points="${line}"/>`);
+  svg.push(`<circle class="point" cx="${x(t0)}" cy="${y(points[0].level)}" r="4"/><text class="label" x="${x(t0) + 8}" y="${y(points[0].level) - 8}">${pct(points[0].level)}</text>`);
+  if (!lowIsNow) {
+    svg.push(`<circle class="point" cx="${x(low.t)}" cy="${y(low.level)}" r="4"/><text class="label" x="${x(low.t) - 6}" y="${Math.min(y(low.level) + 18, PLOT.bottom - 4)}" text-anchor="end">Low ${pct(low.level)}</text>`);
+  }
+  // Morning and departure needs sit on the ready floor, and a calibration need is its charge: only events get a marker.
+  for (const need of plan.needs.filter((n) => n.reason === "event")) {
+    const t = Date.parse(need.ready_by);
+    if (t > end) continue;
+    const level = levelAt(points, t);
+    svg.push(`<circle class="need" cx="${x(t)}" cy="${y(level)}" r="4.5"/><text x="${labelX(t)}" y="${y(level) - 10}" text-anchor="middle">${esc(need.label)} ${pct(need.level)}</text>`);
+  }
+
+  const gap = Math.round(low.level - floor);
+  const above = low.level >= floor;
+  const pill = above ? `<span class="pill">Never below ${pct(low.level)}</span>` : `<span class="pill bad">Dips to ${pct(low.level)}</span>`;
+  const distance = gap === 0 ? "at the ready floor" : `${Math.abs(gap)} point${Math.abs(gap) === 1 ? "" : "s"} ${above ? "above" : "below"} the ready floor`;
+  const summary = `Lowest point ${lowIsNow ? "now" : when(new Date(low.t).toISOString(), timeZone)}, ${distance}. ${chargesSentence(plan.charges)}`;
   return card(
-    "7-day forecast",
-    `<svg viewBox="0 0 700 200" class="chart" role="img" aria-label="Forecast level">
-  <rect class="band" x="0" y="${y(s.band_high)}" width="700" height="${(s.band_high - s.band_low) * 2}"/>
-  <line class="floor" x1="0" x2="700" y1="${y(plan.ready_level)}" y2="${y(plan.ready_level)}"/>
-  <polyline class="level" points="${line}"/>${marks}</svg>`,
+    "Next 7 days",
+    `<p class="muted">${summary}</p>${FORECAST_LEGEND}
+<div class="chartbox"><svg viewBox="0 0 1000 210" class="chart forecast" role="img" aria-label="Predicted charge level for the next 7 days">${svg.join("")}</svg></div>`,
+    ` ${pill}`,
   );
 }
 
@@ -101,7 +198,7 @@ export function needsCard(plan, needs, timeZone) {
   const added = new Set(needs.needs.filter((n) => n.source === "manual").map((n) => n.id));
   const rows = plan.needs
     .map(
-      (n) => `<li><span>${esc(n.label)}</span><span>${pct(n.level)} by ${when(n.ready_by, timeZone)}</span>
+      (n) => `<li><span>${esc(n.label)}</span><span class="level">${pct(n.level)}</span><span class="muted">by ${when(n.ready_by, timeZone)}</span>
   ${
     added.has(n.key)
       ? `<button class="link" data-tool="remove_need" data-need="${esc(n.key)}">Remove</button>`
@@ -115,25 +212,28 @@ export function needsCard(plan, needs, timeZone) {
   const form = `<form data-tool="add_need"><input name="at" type="datetime-local" required aria-label="Leaves at">
   <input name="km" type="number" min="0" max="2000" placeholder="km" aria-label="Trip km">
   <input name="label" placeholder="What for" maxlength="100" aria-label="What for"><button>Add need</button></form>`;
-  return card("Upcoming needs", `<ul class="list">${rows}${back}</ul>${form}`);
+  return card("Upcoming needs", `<ul class="list needs">${rows}${back}</ul>${form}`);
 }
 
 export function usageCard(usage) {
   const bars = DAYS.map((day) => {
     const d = usage.departures[day];
     const height = usage.window_days ? Math.round((d.departed_on / Math.max(d.days, 1)) * 100) : 0;
-    return `<div class="day"><span class="col" style="height:${height}%"></span><b>${day.slice(0, 2)}</b><small>${esc(d.usual ?? "–")}</small></div>`;
+    return `<div class="day"><span class="well"><span class="fill" style="height:${height}%"></span></span><b>${day.slice(0, 2)}</b><span class="muted">${esc(d.usual ?? "–")}</span></div>`;
   }).join("");
   return card(
     "Usage by weekday",
-    `<div class="days">${bars}</div><p class="muted">${esc(usage.pattern)} · p90 day ${pct(usage.daily_use_p90_percent)} · ${usage.days_learned} of ${usage.window_days} days</p>`,
+    `<div class="days">${bars}</div><p class="muted">${esc(usage.pattern)} · ${usage.days_learned} of ${usage.window_days} days</p>`,
+    ` <span class="note">p90 day ${pct(usage.daily_use_p90_percent)}</span>`,
   );
 }
 
 export function healthCard(health) {
+  const usable = health.usable_capacity_kwh == null ? "–" : health.usable_capacity_kwh.toFixed(1);
+  const sessions = `${health.sessions_used} session${health.sessions_used === 1 ? "" : "s"}`;
   return card(
     "Battery health",
-    `<p class="big">${pct(health.state_of_health_percent)}</p><p class="muted">${kwh(health.usable_capacity_kwh)} of ${kwh(health.new_capacity_kwh)} new · from ${health.sessions_used} sessions</p>`,
+    `<p class="big">${pct(health.state_of_health_percent)} <small>of new</small></p><p class="muted">${usable} of ${kwh(health.new_capacity_kwh)} · ${sessions}</p>`,
   );
 }
 
@@ -141,12 +241,16 @@ export function commandsCard(plan) {
   const { used, budget } = plan.commands_today;
   return card(
     "API use today",
-    `<p class="big">${used} / ${budget}</p><div class="bar"><span class="level" style="width:${(used / budget) * 100}%"></span></div><p class="muted">Tesla commands against the daily budget</p>`,
+    `<p class="big">${used} <small>/ ${budget}</small></p><div class="bar" role="img" aria-label="${used} of ${budget} Tesla commands"><span class="level" style="width:${(used / budget) * 100}%"></span></div>`,
   );
 }
 
 export function mainView(data, timeZone) {
-  return `<div class="grid">${nowCard(data.plan, timeZone)}${commandsCard(data.plan)}${chargesCard(data.plan, timeZone)}${forecastChart(data.plan)}${needsCard(data.plan, data.needs, timeZone)}${usageCard(data.usage)}${healthCard(data.health)}</div>`;
+  return `<div class="board">
+<div class="tiles">${nowCard(data.plan, timeZone)}${healthCard(data.health)}${commandsCard(data.plan)}</div>
+${forecastCard(data.plan, timeZone)}
+<div class="columns"><div class="side">${chargesCard(data.plan, timeZone)}${usageCard(data.usage)}</div><div class="side">${needsCard(data.plan, data.needs, timeZone)}</div></div>
+</div>`;
 }
 
 export function explainView(data) {
@@ -298,22 +402,37 @@ export async function load(call, car, days = 7) {
 }
 
 const STYLE = `:host{display:block;background:#F4F5F7;color:#16181D;font:14px/1.5 Inter,system-ui,sans-serif;min-height:100vh;padding:24px 16px}
-header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;max-width:1100px;margin:auto}
+header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 16px;max-width:1100px;margin:auto}header>div{display:contents}header .muted{grid-column:1/-1;margin:0}header .switch{grid-row:1;grid-column:2}
 h1{margin:0;font-size:24px}h2{font-size:15px;margin:0 0 12px;display:flex;justify-content:space-between}h3{margin:0;font-size:14px}
 .muted{color:#5B6270}.big{font-size:32px;font-weight:600;margin:0}a,.link{color:#1F5FC4;background:none;border:0;cursor:pointer;font:inherit;padding:0}
 nav,.grid,.banner,.error{max-width:1100px;margin:16px auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
 .card{background:#fff;border:1px solid #E3E6EB;border-radius:14px;padding:20px;overflow-x:auto}
-.banner{background:#fff;border:1px solid #E3E6EB;border-radius:14px;padding:12px 20px}.error{color:#B42318}
+.banner{box-sizing:border-box;background:#fff;border:1px solid #E3E6EB;border-radius:14px;padding:12px 20px}.error{color:#B42318}
 button{font:inherit;border:1px solid #E3E6EB;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
-.tab.on,.mode.on{background:#1F5FC4;color:#fff;border-color:#1F5FC4}.toggle{display:flex;gap:4px}
+.tab.on{background:#1F5FC4;color:#fff;border-color:#1F5FC4}.switch{display:flex;align-items:center;gap:8px;border:0;background:none;padding:4px 0;font-weight:500}.track{position:relative;width:36px;height:20px;border-radius:10px;background:#C9CED6;transition:background .15s}.track::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}.switch[aria-checked=true] .track{background:#1F5FC4}.switch[aria-checked=true] .track::after{transform:translateX(16px)}.switch:focus-visible{outline:2px solid #1F5FC4;outline-offset:2px}
 .bar{position:relative;height:12px;background:#EEF0F3;border-radius:6px;margin:12px 0;overflow:hidden}
 .bar span{position:absolute;top:0;bottom:0}.bar .band{background:#CDE7E4;opacity:.6}.bar .level{left:0;background:#1F5FC4;opacity:.8}.bar .floor{width:2px;background:#8A5300}
 .list{list-style:none;margin:0;padding:0}.list li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #E3E6EB}
-.list li.solar{border-left:3px solid #E6A23C;padding-left:8px}.list li.grid{border-left:3px solid #1F5FC4;padding-left:8px}
 .chart{width:100%;height:auto}.chart .band{fill:#CDE7E4}.chart .floor{stroke:#8A5300;stroke-dasharray:6 4}.chart .level{fill:none;stroke:#1F5FC4;stroke-width:2}
-.chart .solar{fill:#E6A23C}.chart .grid{fill:#1F5FC4}.chart circle{fill:#1F5FC4}
-.days{display:flex;gap:8px;height:120px;align-items:flex-end}.day{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
-.col{width:100%;background:#CDE7E4;border-radius:4px 4px 0 0}.steps li{margin-bottom:12px}
+.chart circle{fill:#1F5FC4}.steps li{margin-bottom:12px}
+.board{display:grid;gap:12px;max-width:1100px;margin:16px auto}.board .card{padding:16px 20px;display:grid;gap:8px;align-content:start;min-width:0}
+.board h2{margin:0;align-items:baseline;gap:8px}.board p{margin:0}.board .bar{height:10px;margin:0}
+.board .big{font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}.big small,.note{font-size:14px;font-weight:400;color:#5B6270}.note{font-size:13px}
+.tiles{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}.columns{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.side{display:grid;gap:12px}
+.pill{font-size:12px;font-weight:500;border-radius:999px;padding:1px 8px;background:#EEF0F3;color:#1E7F4F;white-space:nowrap}.pill.bad{color:#B3261E}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12px;color:#5B6270}.key{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.key.line{height:3px;background:#1F5FC4;vertical-align:3px}.key.band{background:#CDE7E4}.key.floor{height:0;border-top:2px dashed #8A5300;vertical-align:3px}
+.key.solar{background:#E6A23C;opacity:.5}.key.grid-charge{background:#1F5FC4;opacity:.3}.key.need{width:8px;height:8px;border:1.5px solid #16181D;border-radius:50%}
+.chartbox{overflow-x:auto}.chart.forecast{display:block;min-width:620px}.forecast text{fill:#5B6270;font:11px Inter,system-ui,sans-serif}.forecast .label{fill:#16181D;font-weight:500}
+.forecast text.floor{fill:#8A5300;stroke:none}.forecast line.floor{stroke-dasharray:5 4;stroke-width:1.5}.forecast .rule{stroke:#E3E6EB}
+.forecast .area{fill:#1F5FC4;opacity:.08}.forecast .solar{fill:#E6A23C;opacity:.18}.forecast .grid-charge{fill:#1F5FC4;opacity:.12}.forecast .need{fill:#fff;stroke:#16181D;stroke-width:1.5}
+.board .list li:first-child{border-top:0}.tag{font-size:12px;font-weight:500}.list li.solar .tag{color:#E6A23C}.list li.grid-charge .tag{color:#1F5FC4}
+.board h2 a{font-size:13px;font-weight:400;text-decoration:none}
+.list.needs li{display:grid;grid-template-columns:1fr 3.5em 8.5em 4.5em;align-items:baseline;gap:12px}.needs .level{text-align:right;font-variant-numeric:tabular-nums}.needs .link{justify-self:end}.needs li.muted span{grid-column:1/4}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;font-size:12px}.day b{display:block;font-weight:500}
+.well{height:44px;display:flex;align-items:flex-end;background:#EEF0F3;border-radius:4px;overflow:hidden}.fill{width:100%;background:#CDE7E4}
+.board form{margin-top:0;gap:8px}.board input{min-width:0;flex:1 1 90px;padding:5px 8px}
+@media (max-width:760px){.tiles{grid-template-columns:1fr 1fr}.tiles>:first-child{grid-column:1/-1}.columns{grid-template-columns:1fr}}
 form{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:12px}label{display:flex;flex-direction:column;gap:4px;color:#5B6270}
 label.check{flex-direction:row;align-items:center}input,select{font:inherit;padding:6px 8px;border:1px solid #E3E6EB;border-radius:8px}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-top:1px solid #E3E6EB;white-space:nowrap}
@@ -324,7 +443,9 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;
 .log li:first-child{border-top:0}.log li.lead{background:#FBEFEE}.seq{font:12px ui-monospace,Menlo,monospace;color:#5B6270}
 .kind{font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;padding:1px 6px;justify-self:start;background:#EEF1F6}
 .kind.act{color:#1F5FC4}.kind.held{color:#9A6700}.kind.outcome{color:#1E7F4F}
-@media (max-width:560px){.log li{grid-template-columns:44px 1fr}.log li>:nth-child(n+2){grid-column:2}.log li>:last-child{grid-column:1/-1}}`;
+@media (max-width:560px){.log li{grid-template-columns:44px 1fr}.log li>:nth-child(n+2){grid-column:2}.log li>:last-child{grid-column:1/-1}.list.needs li{grid-template-columns:1fr auto 4.5em;row-gap:2px}.needs li>:nth-child(3){grid-row:2;grid-column:1/-1}
+.legend{flex-direction:column}nav{display:grid;grid-template-columns:repeat(5,auto);gap:4px}.tab{padding:6px 4px}
+form[data-tool="add_need"]{display:grid;grid-template-columns:1fr 1fr}form[data-tool="add_need"]>:first-child,form[data-tool="add_need"]>button{grid-column:1/-1}}`;
 
 // Node has no DOM: the tests only import the views.
 class ChargekeeperPanel extends (globalThis.HTMLElement ?? class {}) {

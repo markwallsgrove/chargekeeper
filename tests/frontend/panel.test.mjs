@@ -12,16 +12,83 @@ const TZ = "Europe/London";
 test("the main board shows now, charges, forecast, needs, usage, health and command use", () => {
   const html = render("main", data, TZ);
 
-  for (const title of ["Now", "Next charges", "7-day forecast", "Upcoming needs", "Usage by weekday", "Battery health", "API use today"]) {
+  for (const title of ["Now", "Next charges", "Next 7 days", "Upcoming needs", "Usage by weekday", "Battery health", "API use today"]) {
     assert.match(html, new RegExp(`<h2>${title}`));
   }
   assert.match(html, /<p class="big">64%<\/p>/);
-  assert.match(html, /Wed 04:16 → Wed 07:00/);
-  assert.match(html, /Weekly calibration charge/);
+  assert.match(html, /<span class="note">charge limit 80%<\/span>/);
+  assert.match(html, /Health band 30%–60% · ready floor 30%/);
+  assert.match(html, /Wed 04:16 → 07:00/);
+  assert.match(html, /<span class="tag">Grid · Weekly calibration charge<\/span>/);
   assert.match(html, /<polyline class="level"/);
   assert.match(html, /Oxford - Gran&#39;s/);
-  assert.match(html, /<p class="big">0 \/ 30<\/p>/);
-  assert.match(html, /<p class="big">97%<\/p>/);
+  assert.match(html, /<p class="big">0 <small>\/ 30<\/small><\/p>/);
+  assert.match(html, /<p class="big">97% <small>of new<\/small><\/p>/);
+  assert.match(html, /50.7 of 52.5 kWh · 3 sessions/);
+  assert.match(html, /<span class="note">p90 day –<\/span>/);
+});
+
+test("battery health sits on the first row, and the forecast spans the board above the charges and needs", () => {
+  const html = render("main", data, TZ);
+  const order = ["<h2>Now", "<h2>Battery health", "<h2>API use today", "<h2>Next 7 days", "<h2>Next charges", "<h2>Usage by weekday", "<h2>Upcoming needs"];
+
+  const tiles = html.slice(html.indexOf('<div class="tiles">'), html.indexOf("<h2>Next 7 days"));
+  for (const title of order.slice(0, 3)) assert.ok(tiles.includes(title), title);
+  const positions = order.map((title) => html.indexOf(title));
+  assert.deepEqual(positions, positions.toSorted((a, b) => a - b));
+});
+
+test("the forecast says how low the level goes, against the ready floor, and what charges are planned", () => {
+  const html = render("main", data, TZ);
+
+  assert.match(html, /<span class="pill">Never below 64%<\/span>/);
+  assert.match(html, /Lowest point now, 34 points above the ready floor. One charge planned./);
+  assert.match(html, /Ready floor: never go below/);
+  assert.match(html, /<text class="label" [^>]*>Grid \+36%<\/text>/);
+  assert.match(html, /<text class="floor" [^>]*>Ready floor 30%<\/text>/);
+  assert.doesNotMatch(html, />Low /);
+});
+
+test("the forecast names each day at noon and marks event needs, not daily ones", () => {
+  const html = render("main", data, TZ);
+
+  assert.deepEqual([...html.matchAll(/text-anchor="middle">(\w{3})<\/text>/g)].map((m) => m[1]), ["Wed", "Thu", "Fri", "Sat", "Sun", "Mon", "Tue"]);
+  assert.equal(html.match(/<circle class="need"/g).length, 1);
+  assert.match(html, />Oxford - Gran&#39;s 76%<\/text>/);
+  assert.doesNotMatch(html, />Ready Wednesday morning 30%<\/text>/);
+});
+
+test("a forecast that dips below the ready floor says so and marks the low point", () => {
+  const forecast = [
+    { at: "2026-12-01T20:00:00+00:00", level: 40 },
+    { at: "2026-12-02T08:00:00+00:00", level: 40 },
+    { at: "2026-12-02T08:00:00+00:00", level: 25 },
+    { at: "2026-12-03T08:00:00+00:00", level: 25 },
+  ];
+  const charges = [
+    { ...data.plan.charges[0], start: "2026-12-02T23:00:00+00:00", end: "2026-12-03T02:00:00+00:00", solar: true },
+    { ...data.plan.charges[0], start: "2026-12-04T11:00:00+00:00", end: "2026-12-04T13:00:00+00:00", solar: false },
+  ];
+  const html = render("main", { ...data, plan: { ...data.plan, forecast, charges } }, TZ);
+
+  assert.match(html, /<span class="pill bad">Dips to 25%<\/span>/);
+  assert.match(html, /Lowest point Wed 08:00, 5 points below the ready floor. Two charges planned, one from solar./);
+  assert.match(html, />Low 25%<\/text>/);
+  assert.match(html, /Wed 23:00 → Thu 02:00/);
+});
+
+test("the forecast sentence covers one point off the floor, on the floor and charges all from solar", () => {
+  const to = (level) => [
+    { at: "2026-12-01T20:00:00+00:00", level: 50 },
+    { at: "2026-12-02T08:00:00+00:00", level },
+  ];
+  const solar = data.plan.charges.map((c) => ({ ...c, solar: true }));
+  const one = render("main", { ...data, plan: { ...data.plan, forecast: to(31), charges: solar } }, TZ);
+  const both = render("main", { ...data, plan: { ...data.plan, forecast: to(30), charges: [...solar, ...solar] } }, TZ);
+
+  assert.match(one, /1 point above the ready floor. One charge planned, from solar./);
+  assert.match(both, /Lowest point Wed 08:00, at the ready floor. Two charges planned, all from solar./);
+  assert.match(render("main", { ...data, plan: { ...data.plan, charges: [] } }, TZ), /No charges planned./);
 });
 
 test("an assumed level says when it was last seen", () => {
@@ -31,19 +98,20 @@ test("an assumed level says when it was last seen", () => {
   assert.doesNotMatch(render("main", data, TZ), /Assumed until/);
 });
 
-test("the header shows the car, its learning and that Passive only plans", () => {
+test("the header shows the car, its learning, one Active switch and that Passive only plans", () => {
   const html = render("main", data, TZ);
 
   assert.match(html, /<h1>Tessi<\/h1>/);
   assert.match(html, /#tessi · LFP · 52.5 kWh · 0 of 28 days learned/);
-  assert.match(html, /class="mode on" data-mode="passive"/);
+  assert.match(html, /<button class="switch" role="switch" aria-checked="false" data-mode="active">/);
+  assert.equal(html.match(/data-mode=/g).length, 1);
   assert.match(html, /Passive: Chargekeeper only plans/);
 });
 
 test("Active mode has no Passive banner", () => {
   const html = render("main", { ...data, status: { ...data.status, mode: "active" } }, TZ);
 
-  assert.match(html, /class="mode on" data-mode="active"/);
+  assert.match(html, /<button class="switch" role="switch" aria-checked="true" data-mode="passive">/);
   assert.doesNotMatch(html, /class="banner"/);
 });
 
@@ -54,6 +122,14 @@ test("a need added by hand is removed, a planned one is skipped, a skipped one p
   assert.match(html, /data-tool="remove_need" data-need="need-added"/);
   assert.match(html, /data-tool="skip_need" data-need="morning-2026-12-03">Skip/);
   assert.match(html, /data-need="morning-2026-12-02" data-undo="1">Put back/);
+});
+
+test("each need puts its level and its time in their own aligned columns", () => {
+  const html = render("main", data, TZ);
+
+  assert.match(html, /<ul class="list needs">/);
+  assert.match(html, /<span class="level">30%<\/span><span class="muted">by Wed 07:00<\/span>/);
+  assert.match(html, /<span class="level">76%<\/span><span class="muted">by Sat 08:00<\/span>/);
 });
 
 test("a week with no charges and no forecast says so", () => {
@@ -70,7 +146,8 @@ test("solar charges are marked as solar", () => {
 
   assert.match(html, /<li class="solar">/);
   assert.match(html, /<rect class="solar"/);
-  assert.match(html, /Solar · Weekly calibration charge · short/);
+  assert.match(html, /<span class="tag">Solar · Weekly calibration charge · short<\/span>/);
+  assert.match(html, /Solar \+36%/);
 });
 
 test("the explain board lists every step", () => {
