@@ -435,7 +435,9 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;
 .log li:first-child{border-top:0}.log li.lead{background:#FBEFEE}.seq{font:12px ui-monospace,Menlo,monospace;color:#5B6270}
 .kind{font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;padding:1px 6px;justify-self:start;background:#EEF1F6}
 .kind.act{color:#1F5FC4}.kind.held{color:#9A6700}.kind.outcome{color:#1E7F4F}
-@media (max-width:560px){.log li{grid-template-columns:44px 1fr}.log li>:nth-child(n+2){grid-column:2}.log li>:last-child{grid-column:1/-1}.list.needs li{grid-template-columns:1fr auto 4.5em;row-gap:2px}.needs li>:nth-child(3){grid-row:2;grid-column:1/-1}}`;
+@media (max-width:560px){.log li{grid-template-columns:44px 1fr}.log li>:nth-child(n+2){grid-column:2}.log li>:last-child{grid-column:1/-1}.list.needs li{grid-template-columns:1fr auto 4.5em;row-gap:2px}.needs li>:nth-child(3){grid-row:2;grid-column:1/-1}
+.legend{flex-direction:column}nav{display:grid;grid-template-columns:repeat(5,auto);gap:4px}.tab{padding:6px 4px}
+form[data-tool="add_need"]{display:grid;grid-template-columns:1fr 1fr}form[data-tool="add_need"]>:first-child,form[data-tool="add_need"]>button{grid-column:1/-1}}`;
 
 // Node has no DOM: the tests only import the views.
 class ChargekeeperPanel extends (globalThis.HTMLElement ?? class {}) {
