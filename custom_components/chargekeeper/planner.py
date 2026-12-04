@@ -242,6 +242,8 @@ class Situation:
     sun: Sequence[Sun] = ()
     # What a kWh exported earns. None without a tariff.
     export_price: float | None = None
+    # When the level was last seen, if the car has not reported it since: the plan assumes it. None when reported.
+    level_seen_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -267,6 +269,8 @@ class Plan:
     sun: tuple[Sun, ...] = ()
     # The grid charge booked behind each solar charge, should the sun fall short. The forecast leaves them out.
     fallbacks: tuple[Charge, ...] = ()
+    # When the assumed level was last seen. None when the car reported it.
+    level_seen_at: datetime | None = None
 
 
 def margin(daily_use: Mapping[date, float], percentile: int) -> float:
@@ -333,6 +337,7 @@ def plan(situation: Situation) -> Plan:
         flat=None if situation.slots is None else len({slot.price for slot in situation.slots}) == 1,
         sun=tuple(situation.sun),
         fallbacks=tuple(fallbacks),
+        level_seen_at=situation.level_seen_at,
     )
 
 
@@ -583,12 +588,23 @@ def explain(plan: Plan) -> tuple[Step, ...]:
         grid = "Flat tariff, so every slot costs the same: charge as late as possible."
     else:
         grid = "Each charge takes the cheapest block that ends in time; of equal prices, the latest."
+    seen_at = plan.level_seen_at
+    assumed = () if seen_at is None else (Step(title="Assumed level", text=_assumed_text(plan, seen_at)),)
     return (
+        *assumed,
         Step(title="Hard limits", text=limits),
         Step(title="Need", text=_need_text(plan)),
         Step(title="Sun first", text=_sun_text(plan)),
         Step(title="Rest from grid", text=grid),
         Step(title="Charges", text=_charges_text(plan)),
+    )
+
+
+def _assumed_text(plan: Plan, seen_at: datetime) -> str:
+    seen = f"{plan.forecast[0][1]:.0f}% last seen {_when(plan, seen_at)}"
+    return (
+        f"The car's level is unknown until it next reports, so the plan assumes the {seen}. "
+        "Active mode sends no commands until then."
     )
 
 

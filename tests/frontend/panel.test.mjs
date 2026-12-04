@@ -24,6 +24,13 @@ test("the main board shows now, charges, forecast, needs, usage, health and comm
   assert.match(html, /<p class="big">97%<\/p>/);
 });
 
+test("an assumed level says when it was last seen", () => {
+  const assumed = { ...data, plan: { ...data.plan, level_seen_at: "2026-12-01T17:00:00+00:00" } };
+
+  assert.match(render("main", assumed, TZ), /Assumed until the car reports · last seen Tue 17:00/);
+  assert.doesNotMatch(render("main", data, TZ), /Assumed until/);
+});
+
 test("the header shows the car, its learning and that Passive only plans", () => {
   const html = render("main", data, TZ);
 

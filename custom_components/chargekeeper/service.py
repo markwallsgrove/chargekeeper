@@ -495,12 +495,18 @@ def set_settings(hass: HomeAssistant, car: Car, changes: Mapping[str, Any], *, r
 
 
 def current_plan(hass: HomeAssistant, car: Car) -> Plan:
-    """The car's plan now. Each plan joins the shadow log, as Passive mode only plans."""
+    """The car's plan now. Each plan from a reported level joins the shadow log, as Passive mode only plans.
+
+    Until the car reports its level, as after a restart while it sleeps, the plan assumes the last level seen.
+    """
     state = hass.states.get(car.entities[Role.LEVEL])
+    seen_at = None
     try:
         level = float(state.state)  # type: ignore[union-attr]
     except AttributeError, ValueError:
-        raise ChargekeeperError("no_level", f"{car.name}'s charge level is unknown, so there is no plan.") from None
+        if not (levels := _recorder(hass, car).levels):
+            raise ChargekeeperError("no_level", f"{car.name}'s charge level is unknown, so there is no plan.") from None
+        seen_at, level = levels[-1]
     now = dt_util.now()
     sessions = _history(hass, car).sessions
     home = [session for session in sessions if session.at_home][-HEALTH_SESSIONS:]
@@ -529,9 +535,11 @@ def current_plan(hass: HomeAssistant, car: Car) -> Plan:
         skipped=frozenset(_skipped(hass, car)),
         sun=_recorder(hass, car).sun if Role.GRID_EXPORT in car.entities else (),
         export_price=None if car.tariff is None else car.tariff.export_price,
+        level_seen_at=seen_at,
     )
     result = planner.plan(situation)
-    _recorder(hass, car).record_plan(result)
+    if seen_at is None:
+        _recorder(hass, car).record_plan(result)
     return result
 
 
@@ -608,6 +616,7 @@ def plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "mode": car.mode.value,
         "planned_at": _local(result.planned_at),
         "level": result.forecast[0][1],
+        "level_seen_at": _local(result.level_seen_at),
         "charge_limit": _charge_limit(hass, car),
         "pattern": result.pattern.value,
         "ready_level": round(result.ready_level, 1),
@@ -903,6 +912,9 @@ async def drive(hass: HomeAssistant, car: Car) -> None:
             result = current_plan(hass, car)
         except ChargekeeperError:
             return
+        # An assumed level may be stale: wait for the car to report before acting on it.
+        if result.level_seen_at is not None:
+            return
         reading = _reading(hass, car)
         if active.finished(reading, recorder.charge_now):
             recorder.set_charge_now(None)
@@ -1075,11 +1087,7 @@ def notices(hass: HomeAssistant, car: Car) -> list[Notice]:
     """What the Owner should hear about now, sent or not."""
     now, tz = dt_util.now(), dt_util.get_default_time_zone()
     found: list[Notice] = []
-    try:
-        result = current_plan(hass, car)
-    except ChargekeeperError:
-        result = None
-    if result is not None:
+    if (result := _reported_plan(hass, car)) is not None:
         reading = _reading(hass, car)
         reminder = notify.plug_in(
             car.name,
@@ -1102,6 +1110,15 @@ def notices(hass: HomeAssistant, car: Car) -> list[Notice]:
     return found
 
 
+def _reported_plan(hass: HomeAssistant, car: Car) -> Plan | None:
+    """The car's plan, unless it rests on an assumed level: notices wait for the car to report."""
+    try:
+        result = current_plan(hass, car)
+    except ChargekeeperError:
+        return None
+    return None if result.level_seen_at is not None else result
+
+
 def _conflicts(hass: HomeAssistant, car: Car, result: Plan, now: datetime) -> list[Notice]:
     """Each car on the same charger whose plan charges at the same time."""
     chargers = {car.entities[role] for role in (Role.CHARGER_SWITCH, Role.WALL_ENERGY) if role in car.entities}
@@ -1110,11 +1127,11 @@ def _conflicts(hass: HomeAssistant, car: Car, result: Plan, now: datetime) -> li
         shares = chargers & {other.entities.get(Role.CHARGER_SWITCH), other.entities.get(Role.WALL_ENERGY)}
         if other.entry_id == car.entry_id or not shares or _told_by(other, car):
             continue
-        try:
-            theirs = current_plan(hass, other).charges
-        except ChargekeeperError:
+        if (theirs := _reported_plan(hass, other)) is None:
             continue
-        if (notice := notify.conflict(car.name, other.name, result.charges, theirs, now=now, tz=result.tz)) is not None:
+        if (
+            notice := notify.conflict(car.name, other.name, result.charges, theirs.charges, now=now, tz=result.tz)
+        ) is not None:
             found.append(notice)
     return found
 

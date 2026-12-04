@@ -5,4 +5,4 @@ ruff format --check .
 ruff check .
 mypy custom_components tests
 pytest
-node --test tests/frontend/
+node --test tests/frontend/*.test.mjs
