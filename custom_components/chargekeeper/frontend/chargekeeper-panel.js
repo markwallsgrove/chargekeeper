@@ -30,16 +30,25 @@ export function when(iso, timeZone) {
   });
 }
 
+// One formatter per time zone: building one is slow, and the forecast asks for every 15-minute tick of the week.
+const FORMATTERS = new Map();
+
 // The weekday, day of month, hour and minute at an instant in the Owner's time zone.
 function localParts(ms, timeZone) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    hourCycle: "h23",
-    timeZone,
-  }).formatToParts(ms);
+  if (!FORMATTERS.has(timeZone)) {
+    FORMATTERS.set(
+      timeZone,
+      new Intl.DateTimeFormat("en-GB", {
+        weekday: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        hourCycle: "h23",
+        timeZone,
+      }),
+    );
+  }
+  const parts = FORMATTERS.get(timeZone).formatToParts(ms);
   return Object.fromEntries(parts.map((p) => [p.type, p.value]));
 }
 
