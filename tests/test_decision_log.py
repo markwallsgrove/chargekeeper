@@ -1,5 +1,7 @@
+from csv import DictReader
 from dataclasses import replace
 from datetime import timedelta
+import io
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -8,6 +10,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
 
 from custom_components.chargekeeper.decision_log import EVENT, decisions_key
+from custom_components.chargekeeper.decisions import Draft, Kind
 from custom_components.chargekeeper.sessions import ChargeSession
 
 from .conftest import Devices, Tesla
@@ -248,3 +251,16 @@ async def test_a_day_costs_its_home_charging_at_the_tariff(
         "9.0 kWh at home (planned 27.0), 0 h above 60%, 0 h below 20%, 0 Tesla commands",
         "9.0 kWh at home, cost 2.50, 0 h above 60%, 0 h below 20%, 1 Tesla command",
     ]
+
+
+async def test_text_that_a_spreadsheet_would_run_is_exported_as_text(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, passive: MockConfigEntry
+) -> None:
+    # Need labels come from calendar events, which other people can write.
+    for summary in ("=HYPERLINK(1)", "+1", "-1", "@SUM(1)", "\tA", "\rA"):
+        passive.runtime_data.decisions.add(Draft(kind=Kind.HELD, summary=summary, detail="ok", data={}), NOW)
+
+    error, csv = await _call(hass, "export_csv", {"car": "Tessi", "records": "decisions"})
+    assert not error
+    summaries = [row["summary"] for row in DictReader(io.StringIO(csv["csv"])) if row["kind"] == "held"]
+    assert summaries == ["'=HYPERLINK(1)", "'+1", "'-1", "'@SUM(1)", "'\tA", "'\rA"]

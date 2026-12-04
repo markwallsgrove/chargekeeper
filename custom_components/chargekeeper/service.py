@@ -1,6 +1,6 @@
 """What the Owner can see and change, shared by the UI and the LLM tools."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 import csv
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -350,14 +350,28 @@ def health(hass: HomeAssistant, car: Car) -> JsonObjectType:
     }
 
 
+# A cell starting with one of these runs as a formula in a spreadsheet.
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv(fields: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> str:
+    """The rows as CSV, with text a spreadsheet would run as a formula quoted to stay text."""
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=fields, lineterminator="\n", extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(
+            {
+                key: f"'{value}" if isinstance(value, str) and value.startswith(FORMULA_STARTS) else value
+                for key, value in row.items()
+            }
+        )
+    return out.getvalue()
+
+
 def sessions_csv(hass: HomeAssistant, car: Car) -> str:
     """Every charge session the car has, oldest first, as CSV."""
-    out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=SESSION_FIELDS, lineterminator="\n")
-    writer.writeheader()
-    for session in _history(hass, car).sessions:
-        writer.writerow(session_json(session))
-    return out.getvalue()
+    return _csv(SESSION_FIELDS, (session_json(session) for session in _history(hass, car).sessions))
 
 
 def usage_profile(hass: HomeAssistant, car: Car) -> Profile:
@@ -406,12 +420,7 @@ def trip_json(trip: Trip, capacity_kwh: float) -> JsonObjectType:
 def trips_csv(hass: HomeAssistant, car: Car) -> str:
     """The car's trips in the last four weeks, oldest first, as CSV."""
     capacity = _capacity_kwh(hass, car)
-    out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=TRIP_FIELDS, lineterminator="\n")
-    writer.writeheader()
-    for trip in _recorder(hass, car).usage.trips:
-        writer.writerow(trip_json(trip, capacity))
-    return out.getvalue()
+    return _csv(TRIP_FIELDS, (trip_json(trip, capacity) for trip in _recorder(hass, car).usage.trips))
 
 
 DEFAULT_DECISIONS = 100
@@ -471,12 +480,7 @@ def review_decisions(hass: HomeAssistant, car: Car, days: int) -> JsonObjectType
 
 def decisions_csv(hass: HomeAssistant, car: Car) -> str:
     """The decision log, oldest first, as CSV."""
-    out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=DECISION_FIELDS, lineterminator="\n", extrasaction="ignore")
-    writer.writeheader()
-    for entry in _recorder(hass, car).decisions.entries:
-        writer.writerow(entry.to_json())
-    return out.getvalue()
+    return _csv(DECISION_FIELDS, (entry.to_json() for entry in _recorder(hass, car).decisions.entries))
 
 
 PRICE_HOURS = 24
