@@ -52,12 +52,11 @@ export function header(car, plan, view) {
     (name) =>
       `<button class="tab${name === view ? " on" : ""}" data-view="${name}">${name[0].toUpperCase()}${name.slice(1)}</button>`,
   ).join("");
-  const mode = ["passive", "active"]
-    .map((m) => `<button class="mode${m === car.mode ? " on" : ""}" data-mode="${m}">${m === "passive" ? "Passive" : "Active"}</button>`)
-    .join("");
+  const active = car.mode === "active";
+  const mode = `<button class="switch" role="switch" aria-checked="${active}" data-mode="${active ? "passive" : "active"}"><span class="track"></span>Active</button>`;
   return `<header>
   <div><h1>${esc(car.name)}</h1><p class="muted">${esc(car.tag)} · ${esc(car.chemistry.toUpperCase().replace("_", "/"))} · ${car.usable_capacity_kwh} kWh · ${plan.readiness.days_learned} of ${plan.readiness.window_days} days learned</p></div>
-  <div class="toggle">${mode}</div>
+  ${mode}
 </header><nav>${tabs}</nav>${
     car.mode === "passive"
       ? `<p class="banner">Passive: Chargekeeper only plans. ${esc(plan.readiness.summary)}</p>`
@@ -394,14 +393,14 @@ export async function load(call, car, days = 7) {
 }
 
 const STYLE = `:host{display:block;background:#F4F5F7;color:#16181D;font:14px/1.5 Inter,system-ui,sans-serif;min-height:100vh;padding:24px 16px}
-header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;max-width:1100px;margin:auto}
+header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 16px;max-width:1100px;margin:auto}header>div{display:contents}header .muted{grid-column:1/-1;margin:0}header .switch{grid-row:1;grid-column:2}
 h1{margin:0;font-size:24px}h2{font-size:15px;margin:0 0 12px;display:flex;justify-content:space-between}h3{margin:0;font-size:14px}
 .muted{color:#5B6270}.big{font-size:32px;font-weight:600;margin:0}a,.link{color:#1F5FC4;background:none;border:0;cursor:pointer;font:inherit;padding:0}
 nav,.grid,.banner,.error{max-width:1100px;margin:16px auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
 .card{background:#fff;border:1px solid #E3E6EB;border-radius:14px;padding:20px;overflow-x:auto}
-.banner{background:#fff;border:1px solid #E3E6EB;border-radius:14px;padding:12px 20px}.error{color:#B42318}
+.banner{box-sizing:border-box;background:#fff;border:1px solid #E3E6EB;border-radius:14px;padding:12px 20px}.error{color:#B42318}
 button{font:inherit;border:1px solid #E3E6EB;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
-.tab.on,.mode.on{background:#1F5FC4;color:#fff;border-color:#1F5FC4}.toggle{display:flex;gap:4px}
+.tab.on{background:#1F5FC4;color:#fff;border-color:#1F5FC4}.switch{display:flex;align-items:center;gap:8px;border:0;background:none;padding:4px 0;font-weight:500}.track{position:relative;width:36px;height:20px;border-radius:10px;background:#C9CED6;transition:background .15s}.track::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}.switch[aria-checked=true] .track{background:#1F5FC4}.switch[aria-checked=true] .track::after{transform:translateX(16px)}.switch:focus-visible{outline:2px solid #1F5FC4;outline-offset:2px}
 .bar{position:relative;height:12px;background:#EEF0F3;border-radius:6px;margin:12px 0;overflow:hidden}
 .bar span{position:absolute;top:0;bottom:0}.bar .band{background:#CDE7E4;opacity:.6}.bar .level{left:0;background:#1F5FC4;opacity:.8}.bar .floor{width:2px;background:#8A5300}
 .list{list-style:none;margin:0;padding:0}.list li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #E3E6EB}

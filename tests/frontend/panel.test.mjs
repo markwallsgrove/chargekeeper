@@ -98,19 +98,20 @@ test("an assumed level says when it was last seen", () => {
   assert.doesNotMatch(render("main", data, TZ), /Assumed until/);
 });
 
-test("the header shows the car, its learning and that Passive only plans", () => {
+test("the header shows the car, its learning, one Active switch and that Passive only plans", () => {
   const html = render("main", data, TZ);
 
   assert.match(html, /<h1>Tessi<\/h1>/);
   assert.match(html, /#tessi · LFP · 52.5 kWh · 0 of 28 days learned/);
-  assert.match(html, /class="mode on" data-mode="passive"/);
+  assert.match(html, /<button class="switch" role="switch" aria-checked="false" data-mode="active">/);
+  assert.equal(html.match(/data-mode=/g).length, 1);
   assert.match(html, /Passive: Chargekeeper only plans/);
 });
 
 test("Active mode has no Passive banner", () => {
   const html = render("main", { ...data, status: { ...data.status, mode: "active" } }, TZ);
 
-  assert.match(html, /class="mode on" data-mode="active"/);
+  assert.match(html, /<button class="switch" role="switch" aria-checked="true" data-mode="passive">/);
   assert.doesNotMatch(html, /class="banner"/);
 });
 
