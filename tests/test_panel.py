@@ -13,6 +13,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator, WebSocketGenerator
 
 from custom_components.chargekeeper.const import DOMAIN, VERSION, Role
+from custom_components.chargekeeper.decision_log import DecisionLog
+from custom_components.chargekeeper.decisions import Draft, Kind, Watched, score
 from custom_components.chargekeeper.sessions import ChargeSession, History
 
 from .conftest import TESSI_ENTITIES
@@ -32,6 +34,8 @@ READS = {
     "sessions": "list_sessions",
     "solar": "get_solar",
     "needs": "list_needs",
+    "decisions": "list_decisions",
+    "review": "review_decisions",
 }
 
 
@@ -170,6 +174,16 @@ async def test_the_panel_fixture_is_what_the_tools_return(
             _session(datetime(2026, 12, 1, 19, 22, tzinfo=LONDON), 1.2, (64, 80), 8.14, 9.01),
         ),
     )
+    # Startup logs at the real time: start from an empty log, with a departure missed after a held back charge.
+    log = loaded_entry.runtime_data.decisions = DecisionLog(hass, loaded_entry.entry_id)
+    held = Draft(kind=Kind.HELD, summary="Held back: car offline", detail="Wanted charger on", data={})
+    for minute in (0, 5, 45):
+        log.add(held, datetime(2026, 12, 1, 2, minute, tzinfo=LONDON))
+    started = Draft(kind=Kind.ACT, summary="Started charging at 31%", detail="Sent: charger on ✓", data={})
+    log.add(started, datetime(2026, 12, 1, 2, 47, tzinfo=LONDON))
+    departure = Watched(key="dep", label="Departure", ready_by=datetime(2026, 12, 1, 7, 30, tzinfo=LONDON), level=62)
+    missed = datetime(2026, 12, 1, 7, 31, tzinfo=LONDON)
+    log.add(score([departure], missed, 58, LONDON)[0][0], missed)
     for name, args in (
         ("set_tariff", {"preset": "flat", "price": 0.256}),
         ("add_need", {"at": "2026-12-05T09:00", "km": 172, "label": "Oxford - Gran's"}),

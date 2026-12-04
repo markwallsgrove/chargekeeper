@@ -11,10 +11,12 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.llm import async_register_api
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from . import notify, panel, service
 from .chemistry import parse_vin
 from .const import CONF_ENTITIES, DOMAIN, Mode, Role
+from .decision_log import DecisionLog
 from .llm import ChargekeeperAPI
 from .mapping import tesla_entities, zaptec_entities
 from .recorder import STORAGE_VERSION, STORES, Recorder, store_key
@@ -61,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry)
     @callback
     def follow_plan(*_args: object) -> None:
         service.sample_surplus(hass, Car.from_entry(entry))
+        service.score_decisions(hass, Car.from_entry(entry))
         if Car.from_entry(entry).mode is Mode.ACTIVE:
             entry.async_create_background_task(hass, service.drive(hass, Car.from_entry(entry)), "chargekeeper active")
         # Notices go in both modes: a car must be plugged in before either can charge it.
@@ -118,6 +121,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry
     """Forget the car's history and use with the car."""
     for name in STORES:
         await Store[dict[str, Any]](hass, STORAGE_VERSION, store_key(entry.entry_id, name)).async_remove()
+    log = DecisionLog(hass, entry.entry_id)
+    await log.async_start(dt_util.now())
+    await log.async_remove()
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

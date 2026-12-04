@@ -400,5 +400,97 @@
       }
     ],
     "ignored": []
+  },
+  "decisions": {
+    "car": "Tessi",
+    "total": 3,
+    "decisions": [
+      {
+        "seq": 3,
+        "at": "2026-12-01T07:31:00+00:00",
+        "kind": "outcome",
+        "summary": "Departure Tue 07:30: missed",
+        "detail": "Needed 62%, had 58%. Short by 4%",
+        "data": {
+          "need": "dep",
+          "label": "Departure",
+          "ready_by": "2026-12-01T07:30:00+00:00",
+          "needed": 62,
+          "had": 58,
+          "outcome": "missed",
+          "short": 4
+        },
+        "repeats": 1,
+        "last_at": null
+      },
+      {
+        "seq": 2,
+        "at": "2026-12-01T02:47:00+00:00",
+        "kind": "act",
+        "summary": "Started charging at 31%",
+        "detail": "Sent: charger on ✓",
+        "data": {},
+        "repeats": 1,
+        "last_at": null
+      },
+      {
+        "seq": 1,
+        "at": "2026-12-01T02:00:00+00:00",
+        "kind": "held",
+        "summary": "Held back: car offline",
+        "detail": "Wanted charger on",
+        "data": {},
+        "repeats": 3,
+        "last_at": "2026-12-01T02:45:00+00:00"
+      }
+    ]
+  },
+  "review": {
+    "car": "Tessi",
+    "days": 7,
+    "band_high": 60.0,
+    "reserve_floor": 20.0,
+    "budget": 30,
+    "since": "2026-11-24T20:00:00+00:00",
+    "until": "2026-12-01T20:00:00+00:00",
+    "needs": {
+      "met": 0,
+      "missed": 1,
+      "unknown": 0
+    },
+    "days_scored": 0,
+    "home_kwh": 0,
+    "planned_kwh": 0,
+    "cost": null,
+    "planned_cost": null,
+    "hours_above": 0,
+    "hours_below": 0,
+    "commands": 0,
+    "misses": [
+      {
+        "outcome": {
+          "seq": 3,
+          "at": "2026-12-01T07:31:00+00:00",
+          "kind": "outcome",
+          "summary": "Departure Tue 07:30: missed",
+          "detail": "Needed 62%, had 58%. Short by 4%",
+          "data": {
+            "need": "dep",
+            "label": "Departure",
+            "ready_by": "2026-12-01T07:30:00+00:00",
+            "needed": 62,
+            "had": 58,
+            "outcome": "missed",
+            "short": 4
+          },
+          "repeats": 1,
+          "last_at": null
+        },
+        "lead": [
+          2,
+          1
+        ]
+      }
+    ]
   }
 }

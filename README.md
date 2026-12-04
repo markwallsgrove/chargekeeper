@@ -24,6 +24,7 @@ To use the tools from Claude or another assistant, pick the Chargekeeper API in 
 - Charge for trips in your calendar: tag an event `#tessi`, `#tessi 80%` or `#tessi 250km`.
 - Charge from spare solar when the forecast is good, and from the cheapest grid time when not. Point `set_solar` at a grid export sensor and a forecast: Forecast.Solar entries (one per roof face) or a weather entity. In Active mode the charging current follows export, changing at most every 15 minutes. A grid fallback stays booked behind each sunlit charge.
 - Track charge sessions and battery health, with CSV export.
+- Log every decision and score it against what happened: needs met or missed, cost against plan and hours outside the health band.
 - Start in Passive mode, which only advises. The readiness report shows how its plans would have done. Switch to Active mode once you trust it: the Mode select, or `set_mode`.
 - In Active mode, start and stop charging at the Zaptec charger, or with the car's own switch on a plug charger. The car only gets a command while it is online, at most 30 a day.
 - Tell you through your phone (`set_notify`, such as `notify.mobile_app_pixel`): plug in 3 hours before a charge, with Snooze 1 h and Not driving buttons; an ambiguous `#car` tag; two cars needing one charger at once; when the sun fell short and the grid charge takes over; and when the car is ready for Active mode.

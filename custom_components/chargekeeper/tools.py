@@ -14,6 +14,7 @@ from . import service
 from .active import MIN_LIMIT
 from .chemistry import Chemistry
 from .const import CHARGER_ROLES, DOMAIN, Mode, Role
+from .decisions import Kind
 from .tariff import Preset, TariffError, Window, tariff
 
 PROMPT = (
@@ -66,7 +67,26 @@ def export_csv(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     name = car.tag.removeprefix("#")
     if data["records"] == "trips":
         return {"filename": f"{name}-trips.csv", "csv": service.trips_csv(hass, car)}
+    if data["records"] == "decisions":
+        return {"filename": f"{name}-decisions.csv", "csv": service.decisions_csv(hass, car)}
     return {"filename": f"{name}-charge-sessions.csv", "csv": service.sessions_csv(hass, car)}
+
+
+def list_decisions(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """The car's decision log."""
+    return service.list_decisions(
+        hass,
+        service.find_car(hass, data["car"]),
+        since=data.get("since"),
+        until=data.get("until"),
+        kind=None if "kind" not in data else Kind(data["kind"]),
+        limit=data["limit"],
+    )
+
+
+def review_decisions(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
+    """How the car's decisions turned out."""
+    return service.review_decisions(hass, service.find_car(hass, data["car"]), data["days"])
 
 
 def get_plan(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
@@ -255,14 +275,52 @@ SPECS: tuple[Spec, ...] = (
         title="Export records as CSV",
         description=(
             "The car's records as CSV text with a file name to save it as, oldest first: every charge session, "
-            "or the trips of the last four weeks."
+            "the trips of the last four weeks, or the decision log of the last year."
         ),
         schema={
             p.Required("car", description="Name or car tag"): CAR,
-            p.Optional("records", default="sessions", description="Which records"): p.In(["sessions", "trips"]),
+            p.Optional("records", default="sessions", description="Which records"): p.In(
+                ["sessions", "trips", "decisions"]
+            ),
         },
         annotations=READ,
         handler=export_csv,
+    ),
+    Spec(
+        name="list_decisions",
+        title="List decisions",
+        description=(
+            "The car's decision log, newest first, kept for a year. Each entry has a number in the order it "
+            "happened: a plan, a command Active mode sent (act) or held back (held), or an outcome that scores "
+            "them: a need met or missed when its time came, and each day's charging. Runs that decided the same "
+            "fold into one entry: repeats counts them and last_at is the time of the last."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Optional("since", description="From this time, ISO 8601"): WHEN,
+            p.Optional("until", description="Before this time, ISO 8601"): WHEN,
+            p.Optional("kind", description="Only this kind"): p.In(list(Kind)),
+            p.Optional("limit", default=service.DEFAULT_DECISIONS, description="How many entries"): p.All(
+                int, p.Range(min=1)
+            ),
+        },
+        annotations=READ,
+        handler=list_decisions,
+    ),
+    Spec(
+        name="review_decisions",
+        title="Review decisions",
+        description=(
+            "How the car's decisions over the last days turned out: needs met and missed, home charging and its "
+            "cost against the plan, hours above the band and below the reserve floor, and Tesla commands. Each "
+            "missed need lists the numbers of the plans and actions in the 12 hours before it."
+        ),
+        schema={
+            p.Required("car", description="Name or car tag"): CAR,
+            p.Optional("days", default=7, description="How many days back"): p.All(int, p.Range(min=1, max=366)),
+        },
+        annotations=READ,
+        handler=review_decisions,
     ),
     Spec(
         name="set_tariff",
