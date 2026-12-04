@@ -36,6 +36,8 @@
 
 **Daily use**: how much charge level the car loses in one local day, driving and standby together. The p90 day is the day that nine days in ten use less than.
 
+**Assumed level**: the last charge level seen, used for the plan while the car's level is unknown, as when it sleeps after a restart. Active mode and notifications wait for the car to report.
+
 **Days learned**: how many complete days of the last four weeks Chargekeeper has seen.
 
 **Commuter**: a usage pattern where the car leaves at a regular time on at least three weekdays.

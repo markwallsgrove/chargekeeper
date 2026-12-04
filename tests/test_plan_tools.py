@@ -111,6 +111,40 @@ async def test_no_plan_without_the_level(hass: HomeAssistant, london: None, load
     assert data["error"] == "no_level"
 
 
+async def test_an_unknown_level_plans_from_the_last_one_seen(
+    hass: HomeAssistant, london: None, loaded_entry: MockConfigEntry
+) -> None:
+    loaded_entry.runtime_data.levels = ((NOW - timedelta(hours=3), 72.0),)
+    loaded_entry.runtime_data.shadow = ()
+    hass.states.async_set(LEVEL, "unknown")
+
+    data = await _plan(hass)
+    steps = (await _plan(hass, "explain_plan"))["steps"]
+
+    assert data["level"] == 72
+    assert data["level_seen_at"] == (NOW - timedelta(hours=3)).isoformat()
+    assert steps[0] == {
+        "title": "Assumed level",
+        "text": "The car's level is unknown until it next reports, so the plan assumes the 72% last seen Tue 17:00. "
+        "Active mode sends no commands until then.",
+    }
+    assert loaded_entry.runtime_data.shadow == ()
+
+
+async def test_a_reported_level_is_not_assumed(
+    hass: HomeAssistant, london: None, loaded_entry: MockConfigEntry
+) -> None:
+    loaded_entry.runtime_data.levels = ((NOW - timedelta(hours=3), 72.0),)
+    hass.states.async_set(LEVEL, "40")
+
+    data = await _plan(hass)
+    steps = (await _plan(hass, "explain_plan"))["steps"]
+
+    assert data["level"] == 40
+    assert data["level_seen_at"] is None
+    assert steps[0]["title"] == "Hard limits"
+
+
 async def test_settings_change_the_plan_and_reset_to_the_defaults(
     hass: HomeAssistant, london: None, loaded_entry: MockConfigEntry
 ) -> None:

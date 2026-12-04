@@ -339,6 +339,19 @@ async def test_no_level_no_commands(hass: HomeAssistant, freezer: FrozenDateTime
     assert devices.sent == []
 
 
+@pytest.mark.usefixtures("active")
+async def test_an_assumed_level_sends_no_commands(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, devices: Devices
+) -> None:
+    await _at(hass, freezer, 60)
+    devices.sent.clear()
+    hass.states.async_set(LEVEL, "unknown")
+
+    await _at(hass, freezer, 6.5 * 60)
+
+    assert devices.sent == []
+
+
 async def test_a_run_asked_for_before_the_switch_to_passive_sends_nothing(
     hass: HomeAssistant, devices: Devices, active: MockConfigEntry
 ) -> None:

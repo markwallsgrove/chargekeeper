@@ -94,6 +94,7 @@
     "mode": "passive",
     "planned_at": "2026-12-01T20:00:00+00:00",
     "level": 64.0,
+    "level_seen_at": null,
     "charge_limit": "80",
     "pattern": "learning",
     "ready_level": 30.0,

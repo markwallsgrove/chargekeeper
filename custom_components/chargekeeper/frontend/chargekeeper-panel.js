@@ -45,15 +45,16 @@ export function header(car, plan, view) {
   }`;
 }
 
-export function nowCard(plan) {
+export function nowCard(plan, timeZone) {
   const s = plan.settings;
+  const seen = plan.level_seen_at ? `<p class="muted">Assumed until the car reports · last seen ${when(plan.level_seen_at, timeZone)}</p>` : "";
   const bar = `<div class="bar" role="img" aria-label="Level ${pct(plan.level)}">
   <span class="level" style="width:${plan.level ?? 0}%"></span>
   <span class="band" style="left:${s.band_low}%;width:${s.band_high - s.band_low}%"></span>
   <span class="floor" style="left:${plan.ready_level}%"></span></div>`;
   return card(
     "Now",
-    `<p class="big">${pct(plan.level)}</p>${bar}<p class="muted">Health band ${pct(s.band_low)}–${pct(s.band_high)} · ready floor ${pct(plan.ready_level)} · charge limit ${esc(plan.charge_limit ?? "–")}%</p>`,
+    `<p class="big">${pct(plan.level)}</p>${seen}${bar}<p class="muted">Health band ${pct(s.band_low)}–${pct(s.band_high)} · ready floor ${pct(plan.ready_level)} · charge limit ${esc(plan.charge_limit ?? "–")}%</p>`,
   );
 }
 
@@ -143,7 +144,7 @@ export function commandsCard(plan) {
 }
 
 export function mainView(data, timeZone) {
-  return `<div class="grid">${nowCard(data.plan)}${commandsCard(data.plan)}${chargesCard(data.plan, timeZone)}${forecastChart(data.plan)}${needsCard(data.plan, data.needs, timeZone)}${usageCard(data.usage)}${healthCard(data.health)}</div>`;
+  return `<div class="grid">${nowCard(data.plan, timeZone)}${commandsCard(data.plan)}${chargesCard(data.plan, timeZone)}${forecastChart(data.plan)}${needsCard(data.plan, data.needs, timeZone)}${usageCard(data.usage)}${healthCard(data.health)}</div>`;
 }
 
 export function explainView(data) {
