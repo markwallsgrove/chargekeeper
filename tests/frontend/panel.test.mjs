@@ -123,6 +123,14 @@ test("a need added by hand is removed, a planned one is skipped, a skipped one p
   assert.match(html, /data-need="morning-2026-12-02" data-undo="1">Put back/);
 });
 
+test("each need puts its level and its time in their own aligned columns", () => {
+  const html = render("main", data, TZ);
+
+  assert.match(html, /<ul class="list needs">/);
+  assert.match(html, /<span class="level">30%<\/span><span class="muted">by Wed 07:00<\/span>/);
+  assert.match(html, /<span class="level">76%<\/span><span class="muted">by Sat 08:00<\/span>/);
+});
+
 test("a week with no charges and no forecast says so", () => {
   const plan = { ...data.plan, charges: [], forecast: [] };
   const html = render("main", { ...data, plan }, TZ);

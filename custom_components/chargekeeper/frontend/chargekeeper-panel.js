@@ -190,7 +190,7 @@ export function needsCard(plan, needs, timeZone) {
   const added = new Set(needs.needs.filter((n) => n.source === "manual").map((n) => n.id));
   const rows = plan.needs
     .map(
-      (n) => `<li><span>${esc(n.label)}</span><span>${pct(n.level)} by ${when(n.ready_by, timeZone)}</span>
+      (n) => `<li><span>${esc(n.label)}</span><span class="level">${pct(n.level)}</span><span class="muted">by ${when(n.ready_by, timeZone)}</span>
   ${
     added.has(n.key)
       ? `<button class="link" data-tool="remove_need" data-need="${esc(n.key)}">Remove</button>`
@@ -204,7 +204,7 @@ export function needsCard(plan, needs, timeZone) {
   const form = `<form data-tool="add_need"><input name="at" type="datetime-local" required aria-label="Leaves at">
   <input name="km" type="number" min="0" max="2000" placeholder="km" aria-label="Trip km">
   <input name="label" placeholder="What for" maxlength="100" aria-label="What for"><button>Add need</button></form>`;
-  return card("Upcoming needs", `<ul class="list">${rows}${back}</ul>${form}`);
+  return card("Upcoming needs", `<ul class="list needs">${rows}${back}</ul>${form}`);
 }
 
 export function usageCard(usage) {
@@ -420,6 +420,7 @@ button{font:inherit;border:1px solid #E3E6EB;background:#fff;border-radius:8px;p
 .forecast .area{fill:#1F5FC4;opacity:.08}.forecast .solar{fill:#E6A23C;opacity:.18}.forecast .grid-charge{fill:#1F5FC4;opacity:.12}.forecast .need{fill:#fff;stroke:#16181D;stroke-width:1.5}
 .board .list li:first-child{border-top:0}.tag{font-size:12px;font-weight:500}.list li.solar .tag{color:#E6A23C}.list li.grid-charge .tag{color:#1F5FC4}
 .board h2 a{font-size:13px;font-weight:400;text-decoration:none}
+.list.needs li{display:grid;grid-template-columns:1fr 3.5em 8.5em 4.5em;align-items:baseline;gap:12px}.needs .level{text-align:right;font-variant-numeric:tabular-nums}.needs .link{justify-self:end}.needs li.muted span{grid-column:1/4}
 .days{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;font-size:12px}.day b{display:block;font-weight:500}
 .well{height:44px;display:flex;align-items:flex-end;background:#EEF0F3;border-radius:4px;overflow:hidden}.fill{width:100%;background:#CDE7E4}
 .board form{margin-top:0;gap:8px}.board input{min-width:0;flex:1 1 90px;padding:5px 8px}
@@ -434,7 +435,7 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;
 .log li:first-child{border-top:0}.log li.lead{background:#FBEFEE}.seq{font:12px ui-monospace,Menlo,monospace;color:#5B6270}
 .kind{font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;padding:1px 6px;justify-self:start;background:#EEF1F6}
 .kind.act{color:#1F5FC4}.kind.held{color:#9A6700}.kind.outcome{color:#1E7F4F}
-@media (max-width:560px){.log li{grid-template-columns:44px 1fr}.log li>:nth-child(n+2){grid-column:2}.log li>:last-child{grid-column:1/-1}}`;
+@media (max-width:560px){.log li{grid-template-columns:44px 1fr}.log li>:nth-child(n+2){grid-column:2}.log li>:last-child{grid-column:1/-1}.list.needs li{grid-template-columns:1fr auto 4.5em;row-gap:2px}.needs li>:nth-child(3){grid-row:2;grid-column:1/-1}}`;
 
 // Node has no DOM: the tests only import the views.
 class ChargekeeperPanel extends (globalThis.HTMLElement ?? class {}) {
