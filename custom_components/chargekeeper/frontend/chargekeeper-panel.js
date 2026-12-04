@@ -2,7 +2,9 @@
 // the same tools as the MCP server. The views are pure functions of the tools' JSON, so node tests render them.
 
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const VIEWS = ["main", "explain", "settings", "sessions"];
+const VIEWS = ["main", "explain", "settings", "sessions", "decisions"];
+const KINDS = { All: null, Plans: "plan", Actions: "act", "Held back": "held", Outcomes: "outcome" };
+const RANGES = { 7: "Last 7 days", 30: "Last 30 days", 365: "Last year" };
 
 export function esc(value) {
   return String(value ?? "").replace(
@@ -206,12 +208,63 @@ export function sessionsView(data, timeZone) {
   return `<div class="grid">${card("Charge sessions", table + exports)}${card("Capacity", `<svg viewBox="0 0 700 200" class="chart" role="img" aria-label="Capacity per session"><line class="floor" x1="0" x2="700" y1="20" y2="20"/>${chart}</svg>`)}${healthCard(data.health)}</div>`;
 }
 
-export function render(view, data, timeZone) {
+const clock = (iso, timeZone) =>
+  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone });
+const money = (value) => (value == null ? "–" : value.toFixed(2));
+
+function score(label, value, note, tone = "muted") {
+  return `<div class="score"><div class="label">${esc(label)}</div><p class="big">${value}</p><div class="${tone}">${note}</div></div>`;
+}
+
+function scores(review) {
+  const { met, missed } = review.needs;
+  const diff = review.cost == null || review.planned_cost == null ? null : review.cost - review.planned_cost;
+  const days = Math.max(review.days_scored, 1);
+  return `<div class="scores">${[
+    score("Needs met", `${met} / ${met + missed}`, missed ? `${missed} missed` : "none missed", missed ? "bad" : "good"),
+    score(
+      "Home charging",
+      money(review.cost),
+      diff == null ? `${kwh(review.home_kwh)} at home` : `${money(Math.abs(diff))} ${diff > 0 ? "over" : "under"} plan`,
+      diff == null ? "muted" : diff > 0 ? "bad" : "good",
+    ),
+    score("Above band high", `${review.hours_above} h`, `above ${pct(review.band_high)}`),
+    score("Below reserve", `${review.hours_below} h`, `below ${pct(review.reserve_floor)}`),
+    score("Tesla commands", review.commands, `avg ${Math.round(review.commands / days)} a day of ${review.budget}`),
+  ].join("")}</div>`;
+}
+
+function entryRow(entry, lead, timeZone) {
+  const time = entry.last_at ? `${clock(entry.at, timeZone)}–${clock(entry.last_at, timeZone)}` : clock(entry.at, timeZone);
+  const folded = entry.repeats > 1 ? ` · ${entry.repeats} runs folded` : "";
+  return `<li class="${lead.has(entry.seq) ? "lead" : ""}" data-kind="${entry.kind}"><span class="seq">#${entry.seq}</span><span class="seq" title="${esc(entry.at)}">${time}</span><span class="kind ${entry.kind}">${entry.kind}</span><span><b>${esc(entry.summary)}</b><div class="muted">${esc(entry.detail)}${folded}</div></span></li>`;
+}
+
+export function decisionsView(data, timeZone, kind = null) {
+  const review = data.review;
+  const miss = review.misses[0];
+  const lead = new Set(miss?.lead ?? []);
+  const range = `<select data-range aria-label="Range">${Object.entries(RANGES)
+    .map(([days, label]) => `<option value="${days}"${Number(days) === review.days ? " selected" : ""}>${label}</option>`)
+    .join("")}</select> <button data-tool="export_csv" data-records="decisions">Export CSV</button>`;
+  const missCard = miss
+    ? `<section class="card miss"><h2>Missed: ${esc(miss.outcome.data.label)} ${when(miss.outcome.data.ready_by, timeZone)}</h2><p>${esc(miss.outcome.detail)}.</p><p class="muted">Highlighted entries below led to it.</p></section>`
+    : "";
+  const filters = Object.entries(KINDS)
+    .map(([label, value]) => `<button class="tab${value === kind ? " on" : ""}" data-kind="${value ?? ""}">${label}</button>`)
+    .join(" ");
+  const entries = data.decisions.decisions.filter((entry) => !kind || entry.kind === kind);
+  const rows = entries.map((entry) => entryRow(entry, lead, timeZone)).join("") || `<li class="muted">Nothing logged yet.</li>`;
+  return `<div class="stack">${card(RANGES[review.days] ?? `Last ${review.days} days`, scores(review), range)}${missCard}${card("Decision log", `<p>${filters}</p><ol class="log" aria-label="Decision log, newest first">${rows}</ol>`)}</div>`;
+}
+
+export function render(view, data, timeZone, kind = null) {
   const body = {
     main: () => mainView(data, timeZone),
     explain: () => explainView(data),
     settings: () => settingsView(data),
     sessions: () => sessionsView(data, timeZone),
+    decisions: () => decisionsView(data, timeZone, kind),
   }[view]();
   return header(data.status, data.plan, view) + body;
 }
@@ -235,9 +288,10 @@ export function formArgs(tool, entries) {
   return args;
 }
 
-export async function load(call, car) {
-  const reads = { status: "get_status", plan: "get_plan", explain: "explain_plan", usage: "get_usage", health: "get_health", sessions: "list_sessions", solar: "get_solar", needs: "list_needs" };
-  const entries = await Promise.all(Object.entries(reads).map(async ([key, tool]) => [key, await call(tool, tool === "get_status" ? {} : { car })]));
+export async function load(call, car, days = 7) {
+  const reads = { status: "get_status", plan: "get_plan", explain: "explain_plan", usage: "get_usage", health: "get_health", sessions: "list_sessions", solar: "get_solar", needs: "list_needs", decisions: "list_decisions", review: "review_decisions" };
+  const args = (tool) => (tool === "get_status" ? {} : tool === "review_decisions" ? { car, days } : { car });
+  const entries = await Promise.all(Object.entries(reads).map(async ([key, tool]) => [key, await call(tool, args(tool))]));
   const data = Object.fromEntries(entries);
   data.status = data.status.cars.find((c) => c.name === car) ?? data.status.cars[0];
   return data;
@@ -262,7 +316,15 @@ button{font:inherit;border:1px solid #E3E6EB;background:#fff;border-radius:8px;p
 .col{width:100%;background:#CDE7E4;border-radius:4px 4px 0 0}.steps li{margin-bottom:12px}
 form{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-top:12px}label{display:flex;flex-direction:column;gap:4px;color:#5B6270}
 label.check{flex-direction:row;align-items:center}input,select{font:inherit;padding:6px 8px;border:1px solid #E3E6EB;border-radius:8px}
-table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-top:1px solid #E3E6EB;white-space:nowrap}`;
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-top:1px solid #E3E6EB;white-space:nowrap}
+.stack{display:grid;gap:16px;max-width:1100px;margin:16px auto}.scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px}
+.score .big{font-size:26px}.score .label{font-size:12px;color:#5B6270;text-transform:uppercase;letter-spacing:.05em}.good{color:#1E7F4F}.bad{color:#B3261E}
+.miss{border-left:3px solid #B3261E}.miss p{margin:0 0 8px;max-width:65ch}.log{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:52px 96px 74px 1fr;gap:12px;padding:10px 0;border-top:1px solid #E3E6EB;align-items:baseline}
+.log li:first-child{border-top:0}.log li.lead{background:#FBEFEE}.seq{font:12px ui-monospace,Menlo,monospace;color:#5B6270}
+.kind{font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-radius:4px;padding:1px 6px;justify-self:start;background:#EEF1F6}
+.kind.act{color:#1F5FC4}.kind.held{color:#9A6700}.kind.outcome{color:#1E7F4F}
+@media (max-width:560px){.log li{grid-template-columns:44px 1fr}.log li>:nth-child(n+2){grid-column:2}.log li>:last-child{grid-column:1/-1}}`;
 
 // Node has no DOM: the tests only import the views.
 class ChargekeeperPanel extends (globalThis.HTMLElement ?? class {}) {
@@ -270,10 +332,13 @@ class ChargekeeperPanel extends (globalThis.HTMLElement ?? class {}) {
     super();
     this.attachShadow({ mode: "open" });
     this.view = "main";
+    this.kind = null;
+    this.days = 7;
     this.car = null;
     this.data = null;
     this.shadowRoot.addEventListener("click", (event) => this.onClick(event));
     this.shadowRoot.addEventListener("submit", (event) => this.onSubmit(event));
+    this.shadowRoot.addEventListener("change", (event) => this.onChange(event));
   }
 
   set hass(hass) {
@@ -290,11 +355,15 @@ class ChargekeeperPanel extends (globalThis.HTMLElement ?? class {}) {
     try {
       if (!this.car) this.car = (await this.call("get_status", {})).cars[0]?.name;
       if (!this.car) return this.show(`<p class="banner">Add a car to Chargekeeper first.</p>`);
-      this.data = await load((tool, args) => this.call(tool, args), this.car);
-      this.show(render(this.view, this.data, this._hass.config.time_zone));
+      this.data = await load((tool, args) => this.call(tool, args), this.car, this.days);
+      this.redraw();
     } catch (err) {
       this.show(`<p class="error">${esc(err.message)}</p>`);
     }
+  }
+
+  redraw() {
+    this.show(render(this.view, this.data, this._hass.config.time_zone, this.kind));
   }
 
   show(html) {
@@ -318,18 +387,27 @@ class ChargekeeperPanel extends (globalThis.HTMLElement ?? class {}) {
   }
 
   onClick(event) {
-    const target = event.target.closest("[data-view],[data-mode],button[data-tool]");
+    const target = event.target.closest("[data-view],[data-mode],button[data-tool],button[data-kind]");
     if (!target) return;
     event.preventDefault();
     const d = target.dataset;
     if (d.view) {
       this.view = d.view;
-      this.show(render(this.view, this.data, this._hass.config.time_zone));
+      this.redraw();
+    } else if (d.kind !== undefined) {
+      this.kind = d.kind || null;
+      this.redraw();
     } else if (d.mode) this.run("set_mode", { mode: d.mode });
     else if (d.tool === "skip_need") this.run("skip_need", { need: d.need, undo: !!d.undo });
     else if (d.tool === "remove_need") this.run("remove_need", { id: d.need });
     else if (d.tool === "export_csv") this.run("export_csv", { records: d.records });
     else if (d.reset) this.run("set_settings", { reset: true });
+  }
+
+  onChange(event) {
+    if (!("range" in event.target.dataset)) return;
+    this.days = Number(event.target.value);
+    this.refresh();
   }
 
   onSubmit(event) {

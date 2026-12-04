@@ -7,6 +7,7 @@ has none, so the car's own switch does it. The car only gets a command while it 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from enum import StrEnum
 from math import ceil
 from typing import Any
 
@@ -123,7 +124,7 @@ def target(charges: Sequence[Charge], now: datetime, charge_now: ChargeNow | Non
     """The level the car charges to from the grid now, or None when the plan has no grid charge now."""
     if charge_now is not None:
         return charge_now.level
-    return next((charge.level_to for charge in charges if charge.start <= now < charge.end and not charge.solar), None)
+    return None if (charge := _grid_charge(charges, now)) is None else charge.level_to
 
 
 def limit(level: float | None, band_high: float) -> int:
@@ -137,6 +138,41 @@ def _on_car(command: Command, reading: Reading) -> bool:
     return command.role is not Role.CHARGER_SWITCH
 
 
+class Aim(StrEnum):
+    """What Active mode charges for now."""
+
+    # Not at home or not plugged in, so it changes nothing.
+    AWAY = "away"
+    CHARGE_NOW = "charge_now"
+    PLAN = "plan"
+    SOLAR = "solar"
+    # No charge is due: the limit rests at the top of the health band.
+    REST = "rest"
+
+
+class Hold(StrEnum):
+    """Why Active mode held a command back."""
+
+    OFFLINE = "offline"
+    BUDGET = "budget"
+    # The charger or the current changed less than 15 minutes ago.
+    RESTING = "resting"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Decision:
+    """What Active mode aims for now, the commands it sends and the ones it holds back."""
+
+    aim: Aim
+    level: float | None = None
+    charging: bool = False
+    amps: int | None = None
+    # The planned charge it follows, for Aim.PLAN.
+    charge: Charge | None = None
+    sent: tuple[Command, ...] = ()
+    held: tuple[tuple[Command, Hold], ...] = ()
+
+
 def commands(
     reading: Reading,
     charges: Sequence[Charge],
@@ -146,36 +182,77 @@ def commands(
     *,
     solar: Solar | None = None,
 ) -> list[Command]:
-    """The changes that bring the car to its plan now, the limit first. Only at home and plugged in.
+    """The changes that bring the car to its plan now, the limit first. Only at home and plugged in."""
+    return list(decide(reading, charges, charge_now, band_high, budget, solar=solar).sent)
+
+
+def decide(
+    reading: Reading,
+    charges: Sequence[Charge],
+    charge_now: ChargeNow | None,
+    band_high: float,
+    budget: Budget,
+    *,
+    solar: Solar | None = None,
+) -> Decision:
+    """What to aim for and the changes that bring the car there, the limit first. Only at home and plugged in.
 
     A grid charge runs at the full current. Without one, spare solar charges the car as following export wants.
     """
     if not (reading.plugged_in and reading.home):
-        return []
+        return Decision(aim=Aim.AWAY)
     left = COMMAND_BUDGET - budget.used(reading.today)
     if solar is not None and (reading.current_on_car or not reading.with_charger) and left <= SOLAR_KEEPS:
         # Following export on the car would spend the commands the plan needs.
         solar = None
+    aim, charge = _why(charges, reading.now, charge_now, solar)
     level, charging, amps = _aim(reading, target(charges, reading.now, charge_now), solar)
-    wanted: list[Command] = []
-    if reading.online and reading.limit is not None and reading.limit != limit(level, band_high):
-        wanted.append(Command(Role.CHARGE_LIMIT, limit(level, band_high)))
+    wanted: list[tuple[Command, Hold | None]] = []
+    if reading.limit is not None and reading.limit != limit(level, band_high):
+        wanted.append((Command(Role.CHARGE_LIMIT, limit(level, band_high)), None if reading.online else Hold.OFFLINE))
     if reading.with_charger:
         rested = budget.charger_at is None or reading.now - budget.charger_at >= CHARGER_GAP
-        if reading.charger_on is not None and reading.charger_on != charging and rested:
-            wanted.append(Command(Role.CHARGER_SWITCH, charging))
-    elif reading.online and reading.car_switch_on is not None and reading.car_switch_on != charging:
-        wanted.append(Command(Role.CHARGE_SWITCH, charging))
+        if reading.charger_on is not None and reading.charger_on != charging:
+            wanted.append((Command(Role.CHARGER_SWITCH, charging), None if rested else Hold.RESTING))
+    elif reading.car_switch_on is not None and reading.car_switch_on != charging:
+        wanted.append((Command(Role.CHARGE_SWITCH, charging), None if reading.online else Hold.OFFLINE))
     if charging and (current := _current(reading, amps, budget)) is not None:
         wanted.append(current)
+    sent, held = _within_budget(wanted, reading, left)
+    return Decision(
+        aim=aim, level=level, charging=charging, amps=amps, charge=charge, sent=tuple(sent), held=tuple(held)
+    )
+
+
+def _within_budget(
+    wanted: Sequence[tuple[Command, Hold | None]], reading: Reading, left: int
+) -> tuple[list[Command], list[tuple[Command, Hold]]]:
+    """The commands to send and the ones held back. Car commands past the budget are held back too."""
     sent: list[Command] = []
-    for command in wanted:
-        if _on_car(command, reading):
-            if left == 0:
-                continue
-            left -= 1
-        sent.append(command)
-    return sent
+    held: list[tuple[Command, Hold]] = []
+    for command, hold in wanted:
+        if hold is None and _on_car(command, reading) and left == 0:
+            held.append((command, Hold.BUDGET))
+        elif hold is None:
+            left -= _on_car(command, reading)
+            sent.append(command)
+        else:
+            held.append((command, hold))
+    return sent, held
+
+
+def _why(
+    charges: Sequence[Charge], now: datetime, charge_now: ChargeNow | None, solar: Solar | None
+) -> tuple[Aim, Charge | None]:
+    if charge_now is not None:
+        return Aim.CHARGE_NOW, None
+    if (charge := _grid_charge(charges, now)) is not None:
+        return Aim.PLAN, charge
+    return (Aim.REST if solar is None else Aim.SOLAR), None
+
+
+def _grid_charge(charges: Sequence[Charge], now: datetime) -> Charge | None:
+    return next((charge for charge in charges if charge.start <= now < charge.end and not charge.solar), None)
 
 
 def _aim(reading: Reading, level: float | None, solar: Solar | None) -> tuple[float | None, bool, int | None]:
@@ -188,13 +265,16 @@ def _aim(reading: Reading, level: float | None, solar: Solar | None) -> tuple[fl
     return None, False, None
 
 
-def _current(reading: Reading, amps: int | None, budget: Budget) -> Command | None:
-    """The change to the charging current, when it differs, has rested and can reach its control."""
-    rested = budget.current_at is None or reading.now - budget.current_at >= CURRENT_GAP
-    reachable = reading.online or not reading.current_on_car
-    if amps is None or reading.current is None or amps == reading.current or not (rested and reachable):
+def _current(reading: Reading, amps: int | None, budget: Budget) -> tuple[Command, Hold | None] | None:
+    """The change to the charging current when it differs, and what holds it back: the rest or the car offline."""
+    if amps is None or reading.current is None or amps == reading.current:
         return None
-    return Command(Role.CURRENT_CONTROL, amps)
+    command = Command(Role.CURRENT_CONTROL, amps)
+    if budget.current_at is not None and reading.now - budget.current_at < CURRENT_GAP:
+        return command, Hold.RESTING
+    if reading.current_on_car and not reading.online:
+        return command, Hold.OFFLINE
+    return command, None
 
 
 def finished(reading: Reading, charge_now: ChargeNow | None) -> bool:

@@ -122,6 +122,41 @@ test("a car with no sessions says so", () => {
   assert.match(html, /No sessions yet/);
 });
 
+test("the decisions board scores the week, explains the miss and lists the log newest first", () => {
+  const html = render("decisions", data, TZ);
+
+  assert.match(html, /<h2>Last 7 days/);
+  assert.match(html, /<option value="7" selected>/);
+  assert.match(html, /Needs met<\/div><p class="big">0 \/ 1<\/p><div class="bad">1 missed/);
+  assert.match(html, /avg 0 a day of 30/);
+  assert.match(html, /Missed: Departure Tue 07:30/);
+  assert.match(html, /Needed 62%, had 58%. Short by 4%./);
+  assert.deepEqual([...html.matchAll(/<span class="seq">#(\d+)/g)].map((m) => m[1]), ["3", "2", "1"]);
+  assert.equal(html.match(/<li class="lead"/g).length, 2);
+  assert.match(html, /02:00–02:45/);
+  assert.match(html, /3 runs folded/);
+  assert.match(html, /data-records="decisions"/);
+});
+
+test("the decisions board filters by kind", () => {
+  const html = render("decisions", data, TZ, "held");
+
+  assert.match(html, /<button class="tab on" data-kind="held">Held back/);
+  assert.deepEqual([...html.matchAll(/data-kind="(\w+)"><span/g)].map((m) => m[1]), ["held"]);
+});
+
+test("a quiet stretch has no miss and says nothing is logged", () => {
+  const review = { ...data.review, days: 30, needs: { met: 2, missed: 0, unknown: 0 }, misses: [], cost: 3.1, planned_cost: 3.5 };
+  const html = render("decisions", { ...data, review, decisions: { ...data.decisions, decisions: [] } }, TZ);
+
+  assert.match(html, /<h2>Last 30 days/);
+  assert.doesNotMatch(html, /Missed:/);
+  assert.match(html, /none missed/);
+  assert.match(html, /0.40 under plan/);
+  assert.match(html, /Nothing logged yet/);
+  assert.match(render("decisions", { ...data, review: { ...review, days: 3, cost: 4 } }, TZ), /Last 3 days[\s\S]*0.50 over plan/);
+});
+
 test("text from calendars is escaped", () => {
   assert.equal(esc(`<img src=x onerror="a">&'`), "&lt;img src=x onerror=&quot;a&quot;&gt;&amp;&#39;");
 });
@@ -143,10 +178,11 @@ test("form fields become tool arguments", () => {
 
 test("load reads every board through the tools for the chosen car", async () => {
   const calls = [];
-  const byTool = { get_status: tools.status, get_plan: tools.plan, explain_plan: tools.explain, get_usage: tools.usage, get_health: tools.health, list_sessions: tools.sessions, get_solar: tools.solar, list_needs: tools.needs };
-  const loaded = await load(async (tool, args) => (calls.push([tool, args]), byTool[tool]), "Tessi");
+  const byTool = { get_status: tools.status, get_plan: tools.plan, explain_plan: tools.explain, get_usage: tools.usage, get_health: tools.health, list_sessions: tools.sessions, get_solar: tools.solar, list_needs: tools.needs, list_decisions: tools.decisions, review_decisions: tools.review };
+  const loaded = await load(async (tool, args) => (calls.push([tool, args]), byTool[tool]), "Tessi", 30);
 
   assert.deepEqual(loaded, data);
   assert.deepEqual(calls.find(([tool]) => tool === "get_plan"), ["get_plan", { car: "Tessi" }]);
   assert.deepEqual(calls.find(([tool]) => tool === "get_status"), ["get_status", {}]);
+  assert.deepEqual(calls.find(([tool]) => tool === "review_decisions"), ["review_decisions", { car: "Tessi", days: 30 }]);
 });

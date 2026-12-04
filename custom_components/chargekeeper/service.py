@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 import csv
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import io
 import logging
 from statistics import median
@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from . import active, needs, notify, planner, readiness, solar
+from . import active, decisions, needs, notify, planner, readiness, solar
 from .active import COMMAND_BUDGET, ChargeNow, Command
 from .chemistry import Chemistry, ChemistrySource
 from .const import (
@@ -41,13 +41,14 @@ from .const import (
     Mode,
     Role,
 )
+from .decisions import Kind
 from .mapping import ZAPTEC_DOMAIN
 from .needs import Ignored, Manual, Need, Place
 from .notify import Action, Button, Notice, Sent
 from .planner import HORIZON, Charge, Comparison, Plan, PlanError, Reason, Situation
 from .recorder import NO_VALUE, Recorder
 from .sessions import HEALTH_SESSIONS, MIN_RISE_PERCENT, ChargeSession, History, usable_capacity_kwh
-from .tariff import RATES_ATTRIBUTE, Slot, Tariff, forecast_slots, scheduled_slots
+from .tariff import RATES_ATTRIBUTE, Slot, Tariff, TariffError, block_cost, forecast_slots, scheduled_slots
 from .usage import WEEKDAYS, WINDOW_DAYS, Profile, Trip, profile
 
 # Clearing disabled_by does not bring back an entity whose device or config entry is disabled.
@@ -413,6 +414,71 @@ def trips_csv(hass: HomeAssistant, car: Car) -> str:
     return out.getvalue()
 
 
+DEFAULT_DECISIONS = 100
+DECISION_FIELDS = ["seq", "at", "last_at", "repeats", "kind", "summary", "detail"]
+
+
+def _decisions(
+    hass: HomeAssistant, car: Car, since: datetime | None, until: datetime | None, kind: Kind | None
+) -> list[decisions.Entry]:
+    return [
+        entry
+        for entry in _recorder(hass, car).decisions.entries
+        if (since is None or (entry.last_at or entry.at) >= since)
+        and (until is None or entry.at < until)
+        and (kind is None or entry.kind is kind)
+    ]
+
+
+def _aware(at: datetime | None) -> datetime | None:
+    if at is None or at.tzinfo is not None:
+        return at
+    return at.replace(tzinfo=dt_util.get_default_time_zone())
+
+
+def list_decisions(
+    hass: HomeAssistant,
+    car: Car,
+    *,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    kind: Kind | None = None,
+    limit: int = DEFAULT_DECISIONS,
+) -> JsonObjectType:
+    """The decision log, newest first: plans, actions, commands held back and outcomes. A time with no zone is local."""
+    found = _decisions(hass, car, _aware(since), _aware(until), kind)
+    return {
+        "car": car.name,
+        "total": len(found),
+        "decisions": [entry.to_json() for entry in reversed(found[-limit:])],
+    }
+
+
+def review_decisions(hass: HomeAssistant, car: Car, days: int) -> JsonObjectType:
+    """How the decisions of the last days turned out: needs met and missed, cost, hours outside the band."""
+    now = dt_util.now()
+    chosen = planner.settings(car.chemistry, car.settings)
+    found = decisions.review(_recorder(hass, car).decisions.entries, now - timedelta(days=days), now)
+    return {
+        "car": car.name,
+        "days": days,
+        "band_high": chosen.band_high,
+        "reserve_floor": chosen.reserve_floor,
+        "budget": COMMAND_BUDGET,
+        **found.to_json(),
+    }
+
+
+def decisions_csv(hass: HomeAssistant, car: Car) -> str:
+    """The decision log, oldest first, as CSV."""
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=DECISION_FIELDS, lineterminator="\n", extrasaction="ignore")
+    writer.writeheader()
+    for entry in _recorder(hass, car).decisions.entries:
+        writer.writerow(entry.to_json())
+    return out.getvalue()
+
+
 PRICE_HOURS = 24
 
 
@@ -499,6 +565,11 @@ def current_plan(hass: HomeAssistant, car: Car) -> Plan:
 
     Until the car reports its level, as after a restart while it sleeps, the plan assumes the last level seen.
     """
+    return _plan_from(hass, car)[0]
+
+
+def _plan_from(hass: HomeAssistant, car: Car) -> tuple[Plan, float]:
+    """The car's plan now and the level it starts from."""
     state = hass.states.get(car.entities[Role.LEVEL])
     seen_at = None
     try:
@@ -540,13 +611,23 @@ def current_plan(hass: HomeAssistant, car: Car) -> Plan:
     result = planner.plan(situation)
     if seen_at is None:
         _recorder(hass, car).record_plan(result)
+    return result, level
+
+
+def _logged_plan(hass: HomeAssistant, car: Car) -> Plan:
+    """The car's plan now, logged as a decision: the needs it plans for wait to be scored."""
+    result, level = _plan_from(hass, car)
+    log = _recorder(hass, car).decisions
+    now = dt_util.now()
+    log.add(decisions.plan_draft(result, level, log.last(Kind.PLAN)), now)
+    log.set_watch(decisions.rewatch(log.watch, result, now))
     return result
 
 
 def record_shadow_plan(hass: HomeAssistant, car: Car) -> None:
     """Plan again and record it, when the car's states or the hour change."""
     try:
-        current_plan(hass, car)
+        _logged_plan(hass, car)
     except ChargekeeperError:
         return
 
@@ -864,7 +945,6 @@ def _reading(hass: HomeAssistant, car: Car) -> active.Reading:
     control = car.entities.get(Role.CURRENT_CONTROL)
     state = None if control is None else hass.states.get(control)
     most = None if state is None else state.attributes.get("max")
-    entry = None if control is None else er.async_get(hass).async_get(control)
     now = dt_util.now()
     return active.Reading(
         now=now,
@@ -879,13 +959,22 @@ def _reading(hass: HomeAssistant, car: Car) -> active.Reading:
         car_switch_on=switch(Role.CHARGE_SWITCH),
         current=number(Role.CURRENT_CONTROL),
         max_current=None if most is None else int(most),
-        # A charger's current needs no car command. The car's own does, and only while the car is online.
-        current_on_car=control is not None and (entry is None or entry.platform != ZAPTEC_DOMAIN),
+        current_on_car=_current_on_car(hass, car),
     )
 
 
-async def _send(hass: HomeAssistant, car: Car, commands: list[Command]) -> None:
+def _current_on_car(hass: HomeAssistant, car: Car) -> bool:
+    """A charger's current needs no car command. The car's own does, and only while the car is online."""
+    if (control := car.entities.get(Role.CURRENT_CONTROL)) is None:
+        return False
+    entry = er.async_get(hass).async_get(control)
+    return entry is None or entry.platform != ZAPTEC_DOMAIN
+
+
+async def _send(hass: HomeAssistant, car: Car, commands: list[Command]) -> list[tuple[Command, str | None]]:
+    """Send each command, and say how each went: None when it worked, otherwise the error."""
     recorder = _recorder(hass, car)
+    results: list[tuple[Command, str | None]] = []
     for command in commands:
         entity_id = car.entities[command.role]
         if command.role in {Role.CHARGE_LIMIT, Role.CURRENT_CONTROL}:
@@ -897,7 +986,11 @@ async def _send(hass: HomeAssistant, car: Car, commands: list[Command]) -> None:
         except HomeAssistantError as err:
             # Counted all the same: the budget is for commands sent, not commands that worked.
             _LOGGER.warning("%s could not %s %s: %s", car.name, name, entity_id, err)
+            results.append((command, str(err)))
+        else:
+            results.append((command, None))
     recorder.record_commands(recorder.budget)
+    return results
 
 
 async def drive(hass: HomeAssistant, car: Car) -> None:
@@ -909,11 +1002,12 @@ async def drive(hass: HomeAssistant, car: Car) -> None:
         if car.mode is not Mode.ACTIVE:
             return
         try:
-            result = current_plan(hass, car)
+            result = _logged_plan(hass, car)
         except ChargekeeperError:
             return
         # An assumed level may be stale: wait for the car to report before acting on it.
         if result.level_seen_at is not None:
+            recorder.decisions.add(decisions.waiting_draft(result.level_seen_at, result.tz), dt_util.now())
             return
         reading = _reading(hass, car)
         if active.finished(reading, recorder.charge_now):
@@ -921,13 +1015,96 @@ async def drive(hass: HomeAssistant, car: Car) -> None:
         following = _solar(hass, car, result, reading)
         if following is not None:
             recorder.record_follow(following.want.follow)
-        sent = active.commands(
+        decision = active.decide(
             reading, result.charges, recorder.charge_now, result.settings.band_high, recorder.budget, solar=following
         )
+        sent = list(decision.sent)
+        results = []
         if sent:
             # Spent before the commands go out, so a second run cannot send them again.
             recorder.budget = active.spent(recorder.budget, sent, reading)
-            await _send(hass, car, sent)
+            results = await _send(hass, car, sent)
+        if (draft := decisions.act_draft(decision, results, reading.level, result.tz)) is not None:
+            recorder.decisions.add(draft, dt_util.now())
+
+
+# Days scored at most, after a restart that missed some.
+SCORE_DAYS = 7
+CAR_ROLES = frozenset({Role.CHARGE_LIMIT, Role.CHARGE_SWITCH})
+
+
+def _level_now(hass: HomeAssistant, car: Car) -> float | None:
+    """The level the car reports, or the last level logged while it sleeps."""
+    state = hass.states.get(car.entities[Role.LEVEL])
+    try:
+        return float(state.state)  # type: ignore[union-attr]
+    except AttributeError, ValueError:
+        levels = _recorder(hass, car).levels
+        return levels[-1][1] if levels else None
+
+
+def score_decisions(hass: HomeAssistant, car: Car) -> None:
+    """Score each need whose time has come, and each whole day not scored yet. In both modes."""
+    log = _recorder(hass, car).decisions
+    now = dt_util.now()
+    tz = dt_util.get_default_time_zone()
+    drafts, watch = decisions.score(log.watch, now, _level_now(hass, car), tz)
+    for draft in drafts:
+        log.add(draft, now)
+    if drafts:
+        log.set_watch(watch)
+    yesterday = now.date() - timedelta(days=1)
+    day = max(
+        yesterday - timedelta(days=SCORE_DAYS - 1),
+        (log.scored_through or yesterday - timedelta(days=1)) + timedelta(days=1),
+    )
+    chosen = planner.settings(car.chemistry, car.settings)
+    while day <= yesterday:
+        log.add(
+            decisions.day_draft(_day(hass, car, day), band_high=chosen.band_high, reserve_floor=chosen.reserve_floor),
+            now,
+        )
+        log.set_scored_through(day)
+        day += timedelta(days=1)
+
+
+def _day(hass: HomeAssistant, car: Car, day: date) -> decisions.Day:
+    """How one local day's charging turned out."""
+    recorder = _recorder(hass, car)
+    tz = dt_util.get_default_time_zone()
+    start = datetime.combine(day, time(), tz)
+    end = start + timedelta(days=1)
+    home = [s for s in _history(hass, car).sessions if s.at_home and s.ended_at.astimezone(tz).date() == day]
+    planned = next((c for c in planner.compare(recorder.shadow, home, end, tz) if c.day == day), None)
+    chosen = planner.settings(car.chemistry, car.settings)
+    levels = [level for at, level in recorder.levels if start <= at < end]
+    car_roles = CAR_ROLES | ({Role.CURRENT_CONTROL} if _current_on_car(hass, car) else set())
+    entries = [entry for entry in recorder.decisions.entries if start <= entry.at < end]
+    return decisions.Day(
+        day=day,
+        home_kwh=sum(session.energy_added_kwh for session in home),
+        planned_kwh=None if planned is None else planned.planned_kwh,
+        cost=_cost(hass, car, home),
+        planned_cost=None if planned is None else planned.planned_cost,
+        hours_above=sum(level > chosen.band_high for level in levels),
+        hours_below=sum(level < chosen.reserve_floor for level in levels),
+        commands=decisions.commands_sent(entries, frozenset(car_roles)),
+    )
+
+
+def _cost(hass: HomeAssistant, car: Car, home: list[ChargeSession]) -> float | None:
+    """What the home sessions cost at the tariff's prices, the wall energy spread over each. None when unknown."""
+    total = 0.0
+    for session in home:
+        hours = (session.ended_at - session.started_at).total_seconds() / 3600
+        if (wall := session.wall_energy_kwh) is None or hours <= 0:
+            return None
+        try:
+            slots = price_slots(hass, car, session.started_at, session.ended_at)
+            total += block_cost(slots, session.started_at, session.ended_at, wall / hours)
+        except ChargekeeperError, TariffError:
+            return None
+    return total
 
 
 def _export_w(hass: HomeAssistant, car: Car) -> float | None:
@@ -995,7 +1172,8 @@ async def hand_back(hass: HomeAssistant, car: Car) -> None:
     recorder = _recorder(hass, car)
     async with recorder.driving:
         recorder.budget = active.spent(recorder.budget, sent, reading)
-        await _send(hass, car, sent)
+        results = await _send(hass, car, sent)
+        recorder.decisions.add(decisions.hand_back_draft(results), dt_util.now())
 
 
 def set_solar(

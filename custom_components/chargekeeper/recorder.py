@@ -24,6 +24,7 @@ from homeassistant.util.unit_conversion import DistanceConverter
 from . import planner, sessions, solar, usage
 from .active import Budget, ChargeNow
 from .const import DOMAIN, VERSION, Role
+from .decision_log import DecisionLog
 from .needs import LOOKAHEAD, CalendarEvent, Place
 from .notify import Sent
 from .planner import SHADOW_DAYS, Charge, Plan
@@ -117,9 +118,11 @@ class Recorder:
         self._geocoding = asyncio.Lock()
         # Active mode decides and sends one round of commands at a time.
         self.driving = asyncio.Lock()
+        self.decisions = DecisionLog(hass, entry_id)
 
     async def async_start(self) -> None:
         """Load what is stored, catch up with the states now, then follow changes and the clock."""
+        await self.decisions.async_start(dt_util.now())
         if (stored := await self._sessions_store.async_load()) is not None:
             self.history = History.from_json(stored)
         if (stored := await self._usage_store.async_load()) is not None:
@@ -164,6 +167,7 @@ class Recorder:
         await self._active_store.async_save(self._active_json())
         await self._notices_store.async_save(self._notices_json())
         await self._solar_store.async_save(self._solar_json())
+        await self.decisions.async_save()
 
     @callback
     def record_plan(self, latest: Plan) -> None:

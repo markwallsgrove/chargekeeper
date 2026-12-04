@@ -91,3 +91,9 @@
 **Solar margin**: how much more spare solar than a need's energy the forecast must give before the plan waits for the sun.
 
 **Grid fallback**: the grid charge kept booked after a sunlit charge, which tops up whatever the sun did not give.
+
+**Decision log**: every plan, action and held back command for one car, numbered in order and kept for a year, with the outcome of each need and day. The same decision made again folds into one entry with a count.
+
+**Decision**: one entry in the decision log: a plan, a command sent, or a command held back and why.
+
+**Outcome**: how a decision turned out: a need met or missed at its time, or a day's home charging cost, hours outside the health band and commands sent.

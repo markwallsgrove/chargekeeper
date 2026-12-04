@@ -5,11 +5,14 @@ import pytest
 
 from custom_components.chargekeeper.active import (
     COMMAND_BUDGET,
+    Aim,
     Budget,
     ChargeNow,
     Command,
+    Hold,
     Reading,
     commands,
+    decide,
     finished,
     limit,
     spent,
@@ -137,6 +140,38 @@ def test_the_budget_drops_car_commands_but_not_the_charger() -> None:
     assert commands(plug, [CHARGE], None, 80, full) == []
     one_left = replace(full, commands=COMMAND_BUDGET - 1)
     assert commands(plug, [CHARGE], None, 80, one_left) == [Command(Role.CHARGE_LIMIT, 70)]
+
+
+def test_each_decision_says_what_it_aims_for() -> None:
+    assert decide(replace(READING, home=False), [CHARGE], None, 80, Budget()).aim is Aim.AWAY
+    following = decide(READING, [CHARGE], None, 80, Budget())
+    assert (following.aim, following.charge, following.level, following.charging) == (Aim.PLAN, CHARGE, 70, True)
+    assert decide(READING, [CHARGE], ChargeNow(level=90, since=NOW), 80, Budget()).aim is Aim.CHARGE_NOW
+    assert decide(READING, [], None, 80, Budget()).aim is Aim.REST
+
+
+def test_each_command_held_back_says_why() -> None:
+    offline = replace(READING, online=False, limit=80, with_charger=False, charger_on=None, car_switch_on=False)
+    assert decide(offline, [CHARGE], None, 80, Budget()).held == (
+        (Command(Role.CHARGE_LIMIT, 70), Hold.OFFLINE),
+        (Command(Role.CHARGE_SWITCH, True), Hold.OFFLINE),
+    )
+    resting = decide(replace(READING, charger_on=False), [CHARGE], None, 80, Budget(charger_at=NOW))
+    assert resting.held == ((Command(Role.CHARGER_SWITCH, True), Hold.RESTING),)
+    full = Budget(day=TODAY, commands=COMMAND_BUDGET)
+    spent_out = decide(replace(READING, limit=80, charger_on=False), [CHARGE], None, 80, full)
+    assert spent_out.sent == (Command(Role.CHARGER_SWITCH, True),)
+    assert spent_out.held == ((Command(Role.CHARGE_LIMIT, 70), Hold.BUDGET),)
+
+
+def test_a_current_change_held_back_says_why() -> None:
+    reading = replace(READING, current=10, max_current=16, current_on_car=True)
+    assert decide(reading, [CHARGE], None, 80, Budget(current_at=NOW)).held == (
+        (Command(Role.CURRENT_CONTROL, 16), Hold.RESTING),
+    )
+    assert decide(replace(reading, online=False), [CHARGE], None, 80, Budget()).held == (
+        (Command(Role.CURRENT_CONTROL, 16), Hold.OFFLINE),
+    )
 
 
 def test_charge_now_charges_to_its_level_past_the_plan() -> None:
