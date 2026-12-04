@@ -9,6 +9,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .decisions import Draft, Entry, Kind, Watched, fold, stream
@@ -92,9 +93,14 @@ class DecisionLog:
         await self._state.async_remove()
 
     def add(self, draft: Draft, at: datetime) -> Entry:
-        """Log the draft, folded into the last entry of its stream when it decides the same, and announce it."""
+        """Log the draft, folded into the last entry of its stream when it decides the same that day, and announce it.
+
+        A run never folds into the day before: each day is scored once, just after it ends, on its own entries.
+        """
         kinds = stream(draft.kind)
         last = next((entry for entry in reversed(self.entries) if entry.kind in kinds), None)
+        if last is not None and dt_util.as_local(last.at).date() != dt_util.as_local(at).date():
+            last = None
         entry = fold(last, draft, at, self._seq + 1)
         if last is not None and entry.seq == last.seq:
             self.entries[self.entries.index(last)] = entry
