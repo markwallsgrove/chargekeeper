@@ -114,6 +114,7 @@
     },
     "calibration_due": "2026-12-01T20:00:00+00:00",
     "calibration_replaced_by": null,
+    "calibration_buffer_minutes": 0,
     "unit": "per kWh",
     "needs": [
       {

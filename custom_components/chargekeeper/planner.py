@@ -26,6 +26,8 @@ CALIBRATION_EVERY = timedelta(days=7)
 FULL = 100.0
 # A session that ends this high counts as a full charge.
 FULL_ENOUGH = 99.0
+# A session that ends this high counts as this week's calibration charge, even a near miss, so it is not retried daily.
+CALIBRATED = 95.0
 PERCENTILES = (75, 90, 95)
 MAX_READY_BEFORE_MINUTES = 240
 MAX_SOLAR_START_W = 10000
@@ -249,6 +251,8 @@ class Situation:
     export_price: float | None = None
     # When the level was last seen, if the car has not reported it since: the plan assumes it. None when reported.
     level_seen_at: datetime | None = None
+    # How much earlier a calibration charge starts than its energy needs, learned from past calibration charges.
+    calibration_buffer: timedelta = timedelta()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -276,6 +280,7 @@ class Plan:
     fallbacks: tuple[Charge, ...] = ()
     # When the assumed level was last seen. None when the car reported it.
     level_seen_at: datetime | None = None
+    calibration_buffer: timedelta = timedelta()
 
 
 def margin(daily_use: Mapping[date, float], percentile: int) -> float:
@@ -289,8 +294,8 @@ def margin(daily_use: Mapping[date, float], percentile: int) -> float:
 
 
 def last_full(sessions: Sequence[ChargeSession]) -> datetime | None:
-    """When the car last finished a full charge, anywhere."""
-    return max((session.ended_at for session in sessions if session.level_after >= FULL_ENOUGH), default=None)
+    """When the car last finished a calibration charge, anywhere: a full charge or a near miss."""
+    return max((session.ended_at for session in sessions if session.level_after >= CALIBRATED), default=None)
 
 
 def plan(situation: Situation) -> Plan:
@@ -343,6 +348,7 @@ def plan(situation: Situation) -> Plan:
         sun=tuple(situation.sun),
         fallbacks=tuple(fallbacks),
         level_seen_at=situation.level_seen_at,
+        calibration_buffer=situation.calibration_buffer if chosen.calibration else timedelta(),
     )
 
 
@@ -391,7 +397,7 @@ def _calibration(due: datetime, needs: Sequence[Need]) -> Need | None:
     ready_by = min((need.ready_by for need in needs if need.ready_by >= due), default=None)
     if ready_by is None:
         return None
-    key = f"calibration-{ready_by.date()}"
+    key = f"{Reason.CALIBRATION}-{ready_by.date()}"
     return Need(ready_by=ready_by, level=FULL, reason=Reason.CALIBRATION, label="Weekly calibration charge", key=key)
 
 
@@ -445,11 +451,16 @@ def _charge(
     if (sunlit := _sun_first(situation, need, uses, charges, slots, earliest=earliest, energy=energy)) is not None:
         return sunlit
     wall_kw = situation.power_kw / situation.efficiency
-    block = cheapest_block(slots, earliest, need.ready_by, timedelta(hours=energy / situation.power_kw), wall_kw)
+    # A calibration charge starts early, for the slow start and the slower charging near full.
+    buffer = situation.calibration_buffer if need.reason is Reason.CALIBRATION else timedelta()
+    block = cheapest_block(
+        slots, earliest, need.ready_by, timedelta(hours=energy / situation.power_kw) + buffer, wall_kw
+    )
     # In UTC: Python subtracts two times in one zone by the wall clock, which is wrong across a clock change.
     start, end = (earliest, need.ready_by) if block is None else (block.start, block.end)
     start, end = start.astimezone(UTC), end.astimezone(UTC)
     energy = min(energy, situation.power_kw * (end - start).total_seconds() / 3600)
+    charging = timedelta(hours=energy / situation.power_kw)
     level_from = _level_at(situation, uses, charges, start)
     charge = Charge(
         start=start,
@@ -458,7 +469,7 @@ def _charge(
         level_to=level_from + energy / situation.capacity_kwh * 100,
         need_level=need.level,
         energy_kwh=energy,
-        cost=None if situation.slots is None else block_cost(slots, start, end, wall_kw),
+        cost=None if situation.slots is None else block_cost(slots, start, start + charging, wall_kw),
         label=need.label,
         need=need.key,
         short=block is None,
@@ -674,7 +685,10 @@ def _need_text(plan: Plan) -> str:
     calibration = next((need for need in plan.needs if need.reason is Reason.CALIBRATION), None)
     if calibration is None:
         return text + f" Weekly calibration to 100% is due {_when(plan, plan.calibration_due)}."
-    return text + f" Weekly calibration to 100% finishes {_when(plan, calibration.ready_by)}, just before it is needed."
+    text += f" Weekly calibration to 100% finishes {_when(plan, calibration.ready_by)}, just before it is needed."
+    if not plan.calibration_buffer:
+        return text
+    return text + f" It starts {_minutes(plan.calibration_buffer)} min early, learned from past calibration charges."
 
 
 def _charges_text(plan: Plan) -> str:

@@ -5,6 +5,7 @@ from itertools import pairwise
 from hypothesis import given, strategies as st
 
 from custom_components.chargekeeper.active import Aim, Command, Decision, Hold
+from custom_components.chargekeeper.chemistry import Chemistry
 from custom_components.chargekeeper.const import Role
 from custom_components.chargekeeper.decisions import (
     Day,
@@ -14,6 +15,7 @@ from custom_components.chargekeeper.decisions import (
     Outcome,
     Watched,
     act_draft,
+    calibration_buffer,
     commands_sent,
     day_draft,
     fold,
@@ -25,7 +27,7 @@ from custom_components.chargekeeper.decisions import (
     stream,
     waiting_draft,
 )
-from custom_components.chargekeeper.planner import Charge, plan
+from custom_components.chargekeeper.planner import DEFAULTS, Charge, plan
 
 from .test_planner import LONDON, NOW, _at, _situation
 
@@ -188,6 +190,69 @@ def test_a_new_plan_keeps_needs_still_to_score_and_drops_skipped_ones() -> None:
     assert "gone" not in {w.key for w in watch}
     assert {w.key for w in watch[1:]} == {n.key for n in PLAN.needs}
     assert Watched.from_json(watch[1].to_json()) == watch[1]
+
+
+def test_a_calibration_need_is_watched_and_scored_with_its_buffer() -> None:
+    early = plan(_situation(settings=DEFAULTS[Chemistry.LFP], calibration_buffer=timedelta(minutes=15), last_full=None))
+
+    watch = rewatch([], early, NOW)
+    calibration = next(need for need in watch if need.key.startswith("calibration-"))
+    assert calibration.buffer_minutes == 15
+    assert {need.buffer_minutes for need in watch if need is not calibration} == {None}
+    assert Watched.from_json(calibration.to_json()) == calibration
+    assert Watched.from_json(WATCHED.to_json() | {"buffer_minutes": None}) == WATCHED
+    drafts, _ = score([calibration], calibration.ready_by, 97, LONDON)
+    assert drafts[0].data["buffer_minutes"] == 15
+    plain, _ = score([WATCHED], WATCHED.ready_by, 62, LONDON)
+    assert "buffer_minutes" not in plain[0].data
+
+
+def _calibration_outcome(outcome: Outcome, short: float, buffer_minutes: float | None = None) -> Entry:
+    data: dict[str, object] = {"need": "calibration-2026-12-08", "outcome": outcome.value, "short": short}
+    if buffer_minutes is not None:
+        data["buffer_minutes"] = buffer_minutes
+    return Entry(seq=1, at=NOW, kind=Kind.OUTCOME, summary="", detail="", data=data)
+
+
+def _buffer(*entries: Entry) -> timedelta:
+    # 52.5 kWh at 6.3 kW: each 1% short is 5 minutes of charging.
+    return calibration_buffer(entries, power_kw=6.3, capacity_kwh=52.5)
+
+
+def test_a_missed_calibration_starts_the_next_one_earlier_by_the_shortfall() -> None:
+    assert _buffer() == timedelta()
+    # Outcomes from before the buffer existed used none.
+    assert _buffer(_calibration_outcome(Outcome.MISSED, 3)) == timedelta(minutes=15)
+    assert _buffer(_calibration_outcome(Outcome.MISSED, 3, 15)) == timedelta(minutes=30)
+
+
+def test_a_met_calibration_starts_the_next_one_a_little_later() -> None:
+    assert _buffer(_calibration_outcome(Outcome.MET, 0, 15)) == timedelta(minutes=10)
+    assert _buffer(_calibration_outcome(Outcome.MET, 0, 3)) == timedelta()
+    assert _buffer(_calibration_outcome(Outcome.UNKNOWN, 0, 15)) == timedelta(minutes=15)
+
+
+def test_the_buffer_follows_the_latest_calibration_outcome_only() -> None:
+    older = _calibration_outcome(Outcome.MISSED, 3)
+    morning = Entry(
+        seq=3, at=NOW, kind=Kind.OUTCOME, summary="", detail="", data={"need": "morning-1", "outcome": "missed"}
+    )
+    latest = replace(_calibration_outcome(Outcome.MET, 0, 20), seq=2)
+
+    assert _buffer(older, latest, morning) == timedelta(minutes=15)
+
+
+@given(
+    outcome=st.sampled_from([Outcome.MET, Outcome.MISSED, Outcome.UNKNOWN]),
+    short=st.floats(min_value=-5, max_value=100),
+    used=st.floats(min_value=0, max_value=1000),
+)
+def test_the_buffer_stays_between_none_and_two_hours(outcome: Outcome, short: float, used: float) -> None:
+    buffer = _buffer(_calibration_outcome(outcome, short, used))
+
+    assert timedelta() <= buffer <= timedelta(hours=2)
+    if outcome is Outcome.MISSED and short > 0:
+        assert buffer >= min(timedelta(minutes=used), timedelta(hours=2))
 
 
 DAY = Day(

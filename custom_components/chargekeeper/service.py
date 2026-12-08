@@ -611,12 +611,14 @@ def _plan_from(hass: HomeAssistant, car: Car) -> tuple[Plan, float]:
         and session.energy_added_kwh > 0
     ]
     efficiencies = [efficiency for session in home if (efficiency := session.efficiency) is not None]
+    capacity_kwh = _capacity_kwh(hass, car)
+    power_kw = median(rates) if rates else DEFAULT_POWER_KW
     situation = Situation(
         now=now,
         tz=dt_util.get_default_time_zone(),
         level=level,
-        capacity_kwh=_capacity_kwh(hass, car),
-        power_kw=median(rates) if rates else DEFAULT_POWER_KW,
+        capacity_kwh=capacity_kwh,
+        power_kw=power_kw,
         efficiency=median(efficiencies) if efficiencies else DEFAULT_EFFICIENCY,
         settings=planner.settings(car.chemistry, car.settings),
         profile=usage_profile(hass, car),
@@ -630,6 +632,9 @@ def _plan_from(hass: HomeAssistant, car: Car) -> tuple[Plan, float]:
         sun=_recorder(hass, car).sun if Role.GRID_EXPORT in car.entities else (),
         export_price=None if car.tariff is None else car.tariff.export_price,
         level_seen_at=seen_at,
+        calibration_buffer=decisions.calibration_buffer(
+            _recorder(hass, car).decisions.entries, power_kw=power_kw, capacity_kwh=capacity_kwh
+        ),
     )
     result = planner.plan(situation)
     if seen_at is None:
@@ -728,6 +733,7 @@ def plan(hass: HomeAssistant, car: Car) -> JsonObjectType:
         "settings": result.settings.to_json(),
         "calibration_due": _local(result.calibration_due),
         "calibration_replaced_by": None if (by := result.calibration_replaced_by) is None else by.label,
+        "calibration_buffer_minutes": round(result.calibration_buffer.total_seconds() / 60),
         "unit": "per kWh",
         "needs": [planned_need_json(need) for need in result.needs],
         "skipped": [*sorted(_skipped(hass, car))],
