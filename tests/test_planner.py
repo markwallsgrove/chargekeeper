@@ -342,6 +342,7 @@ def _charge(start: datetime, cost: float | None = 0.5) -> Charge:
         end=start + timedelta(hours=1),
         level_from=30,
         level_to=40,
+        need_level=40,
         energy_kwh=5,
         cost=cost,
         label="Leaves Monday 07:30",

@@ -35,6 +35,7 @@ CHARGE = Charge(
     end=_at(2, 5, 30),
     level_from=31,
     level_to=62,
+    need_level=62,
     energy_kwh=16.3,
     cost=1.2,
     label="Departure",

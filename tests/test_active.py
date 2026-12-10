@@ -28,6 +28,7 @@ CHARGE = Charge(
     end=NOW + timedelta(hours=2),
     level_from=40,
     level_to=70,
+    need_level=70,
     energy_kwh=15.75,
     cost=None,
     label="Need",
@@ -53,6 +54,19 @@ def test_the_target_is_the_override_or_the_charge_running_now() -> None:
     assert target([CHARGE], NOW, None) == 70
     assert target([CHARGE], NOW + timedelta(hours=2), None) is None
     assert target([CHARGE], NOW, ChargeNow(level=90, since=NOW)) == 90
+
+
+def test_the_target_is_the_need_not_where_the_charge_is_planned_to_end() -> None:
+    assert target([replace(CHARGE, level_to=96.4, need_level=100, short=True)], NOW, None) == 100
+
+
+def test_replans_that_move_where_a_charge_ends_send_the_car_nothing() -> None:
+    # Near the end of a short calibration charge, each replan moves where it ends.
+    reading = replace(READING, level=91, limit=100)
+    for level_to in (94.8, 96.9, 95.3, 97.4):
+        charge = replace(CHARGE, level_to=level_to, need_level=100, short=True)
+
+        assert commands(reading, [charge], None, 60, Budget()) == []
 
 
 def test_the_limit_is_whole_and_between_50_and_100() -> None:

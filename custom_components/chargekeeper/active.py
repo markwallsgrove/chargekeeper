@@ -121,10 +121,14 @@ class Command:
 
 
 def target(charges: Sequence[Charge], now: datetime, charge_now: ChargeNow | None) -> float | None:
-    """The level the car charges to from the grid now, or None when the plan has no grid charge now."""
+    """The level the car charges to from the grid now, or None when the plan has no grid charge now.
+
+    A planned charge aims for its need's level, which stays put across replans, so the limit is set once per charge.
+    The charger stops it at the planned end.
+    """
     if charge_now is not None:
         return charge_now.level
-    return None if (charge := _grid_charge(charges, now)) is None else charge.level_to
+    return None if (charge := _grid_charge(charges, now)) is None else charge.need_level
 
 
 def limit(level: float | None, band_high: float) -> int:
