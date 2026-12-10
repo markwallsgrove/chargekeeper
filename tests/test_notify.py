@@ -33,6 +33,7 @@ OXFORD = Charge(
     end=NOW + timedelta(hours=5),
     level_from=66,
     level_to=74,
+    need_level=74,
     energy_kwh=4.2,
     cost=None,
     label="Oxford trip Sat 09:00",

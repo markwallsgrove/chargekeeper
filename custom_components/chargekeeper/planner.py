@@ -170,6 +170,8 @@ class Charge:
     end: datetime
     level_from: float
     level_to: float
+    # The level of the need it meets: the charge limit while it runs. Replans move level_to, not this.
+    need_level: float
     energy_kwh: float
     # None without a tariff.
     cost: float | None
@@ -190,6 +192,7 @@ class Charge:
             "end": self.end.isoformat(),
             "level_from": self.level_from,
             "level_to": self.level_to,
+            "need_level": self.need_level,
             "energy_kwh": self.energy_kwh,
             "cost": self.cost,
             "label": self.label,
@@ -207,6 +210,8 @@ class Charge:
             end=datetime.fromisoformat(data["end"]),
             level_from=data["level_from"],
             level_to=data["level_to"],
+            # Charges logged before they kept their need's level aimed for where they end.
+            need_level=data.get("need_level", data["level_to"]),
             energy_kwh=data["energy_kwh"],
             cost=data["cost"],
             label=data["label"],
@@ -451,6 +456,7 @@ def _charge(
         end=end,
         level_from=level_from,
         level_to=level_from + energy / situation.capacity_kwh * 100,
+        need_level=need.level,
         energy_kwh=energy,
         cost=None if situation.slots is None else block_cost(slots, start, end, wall_kw),
         label=need.label,
@@ -521,6 +527,7 @@ def _sun_first(
         end=end,
         level_from=level_from,
         level_to=level_from + energy / situation.capacity_kwh * 100,
+        need_level=need.level,
         energy_kwh=energy,
         cost=None if price is None else energy / situation.efficiency * price,
         label=need.label,
@@ -537,6 +544,7 @@ def _sun_first(
         end=fallback_end,
         level_from=fallback_from,
         level_to=fallback_from + energy / situation.capacity_kwh * 100,
+        need_level=need.level,
         energy_kwh=energy,
         cost=None if situation.slots is None else block_cost(slots, fallback_start, fallback_end, wall_kw),
         label=need.label,

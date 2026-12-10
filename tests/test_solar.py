@@ -155,6 +155,7 @@ def test_a_grid_charge_runs_at_the_full_current() -> None:
         end=NOW + timedelta(hours=1),
         level_from=50,
         level_to=70,
+        need_level=70,
         energy_kwh=10,
         cost=None,
         label="Need",
