@@ -355,6 +355,19 @@ def test_a_calibration_charge_starts_early_by_the_buffer_and_still_ends_at_the_n
     assert early.cost == plain.cost
 
 
+def test_a_buffer_longer_than_the_time_left_starts_at_once_and_does_not_fall_short() -> None:
+    lfp = DEFAULTS[Chemistry.LFP]
+    due = _at(1, 12) - timedelta(days=4)
+
+    def calibration(buffer: timedelta) -> Charge:
+        result = plan(_situation(settings=lfp, last_full=due, calibration_buffer=buffer))
+        return next(charge for charge in result.charges if charge.label == "Weekly calibration charge")
+
+    plain, early = calibration(timedelta()), calibration(timedelta(days=30))
+    assert early.start < plain.start
+    assert (early.end, early.level_to, early.short) == (plain.end, plain.level_to, False)
+
+
 def test_the_explanation_gives_the_calibration_buffer() -> None:
     lfp = DEFAULTS[Chemistry.LFP]
     due = _at(1, 12) - timedelta(days=4)

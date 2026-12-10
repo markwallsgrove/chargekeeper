@@ -459,7 +459,10 @@ def _charge(
     # In UTC: Python subtracts two times in one zone by the wall clock, which is wrong across a clock change.
     start, end = (earliest, need.ready_by) if block is None else (block.start, block.end)
     start, end = start.astimezone(UTC), end.astimezone(UTC)
-    energy = min(energy, situation.power_kw * (end - start).total_seconds() / 3600)
+    # Short only when the energy does not fit: a calibration buffer that does not fit just starts the charge at once.
+    reachable = situation.power_kw * (end - start).total_seconds() / 3600
+    short = block is None and energy > reachable
+    energy = min(energy, reachable)
     charging = timedelta(hours=energy / situation.power_kw)
     level_from = _level_at(situation, uses, charges, start)
     charge = Charge(
@@ -472,7 +475,7 @@ def _charge(
         cost=None if situation.slots is None else block_cost(slots, start, start + charging, wall_kw),
         label=need.label,
         need=need.key,
-        short=block is None,
+        short=short,
     )
     return charge, None
 
