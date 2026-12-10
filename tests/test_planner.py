@@ -336,6 +336,49 @@ def test_the_last_full_charge_is_the_latest_session_that_ended_full() -> None:
     assert last_full(sessions[1:2]) is None
 
 
+def test_a_near_miss_counts_as_this_weeks_calibration() -> None:
+    assert last_full([_session(_at(1, 6), 95, 5)]) == _at(1, 6)
+    assert last_full([_session(_at(1, 6), 94, 5)]) is None
+
+
+def test_a_calibration_charge_starts_early_by_the_buffer_and_still_ends_at_the_need() -> None:
+    lfp = DEFAULTS[Chemistry.LFP]
+    due = _at(1, 12) - timedelta(days=4)
+
+    def calibration(buffer: timedelta) -> Charge:
+        result = plan(_situation(settings=lfp, last_full=due, calibration_buffer=buffer))
+        return next(charge for charge in result.charges if charge.label == "Weekly calibration charge")
+
+    plain, early = calibration(timedelta()), calibration(timedelta(minutes=20))
+    assert early.start == plain.start - timedelta(minutes=20)
+    assert (early.end, early.level_to, early.energy_kwh) == (plain.end, plain.level_to, plain.energy_kwh)
+    assert early.cost == plain.cost
+
+
+def test_a_buffer_longer_than_the_time_left_starts_at_once_and_does_not_fall_short() -> None:
+    lfp = DEFAULTS[Chemistry.LFP]
+    due = _at(1, 12) - timedelta(days=4)
+
+    def calibration(buffer: timedelta) -> Charge:
+        result = plan(_situation(settings=lfp, last_full=due, calibration_buffer=buffer))
+        return next(charge for charge in result.charges if charge.label == "Weekly calibration charge")
+
+    plain, early = calibration(timedelta()), calibration(timedelta(days=30))
+    assert early.start < plain.start
+    assert (early.end, early.level_to, early.short) == (plain.end, plain.level_to, False)
+
+
+def test_the_explanation_gives_the_calibration_buffer() -> None:
+    lfp = DEFAULTS[Chemistry.LFP]
+    due = _at(1, 12) - timedelta(days=4)
+
+    result = plan(_situation(settings=lfp, last_full=due, calibration_buffer=timedelta(minutes=15)))
+
+    assert result.calibration_buffer == timedelta(minutes=15)
+    assert "It starts 15 min early, learned from past calibration charges." in explain(result)[1].text
+    assert "min early" not in explain(plan(_situation(settings=lfp, last_full=due)))[1].text
+
+
 def _charge(start: datetime, cost: float | None = 0.5) -> Charge:
     return Charge(
         start=start,

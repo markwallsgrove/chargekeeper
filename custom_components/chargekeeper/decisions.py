@@ -15,10 +15,13 @@ from typing import Any
 
 from .active import Aim, Command, Decision, Hold
 from .const import Role
-from .planner import Charge, Plan
+from .planner import Charge, Plan, Reason
 
 # A need is met within this many percent of its level: the level is reported in whole percent.
 MET_SLACK = 1.0
+# A calibration charge that met its need starts this much less early next time.
+BUFFER_STEP = timedelta(minutes=5)
+MAX_BUFFER = timedelta(hours=2)
 # The entries before a missed need that may have led to it.
 LEAD = timedelta(hours=12)
 
@@ -265,16 +268,28 @@ class Watched:
     label: str
     ready_by: datetime
     level: float
+    # How early a calibration charge started, so its outcome can teach the next one. None for other needs.
+    buffer_minutes: float | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The need as stored."""
-        return {"key": self.key, "label": self.label, "ready_by": self.ready_by.isoformat(), "level": self.level}
+        return {
+            "key": self.key,
+            "label": self.label,
+            "ready_by": self.ready_by.isoformat(),
+            "level": self.level,
+            "buffer_minutes": self.buffer_minutes,
+        }
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> Watched:
         """A stored need."""
         return cls(
-            key=data["key"], label=data["label"], ready_by=datetime.fromisoformat(data["ready_by"]), level=data["level"]
+            key=data["key"],
+            label=data["label"],
+            ready_by=datetime.fromisoformat(data["ready_by"]),
+            level=data["level"],
+            buffer_minutes=data.get("buffer_minutes"),
         )
 
 
@@ -283,8 +298,15 @@ def rewatch(watch: Sequence[Watched], plan: Plan, now: datetime) -> list[Watched
 
     A need the new plan drops before its time was skipped or moved, so it has no score.
     """
+    buffer_minutes = plan.calibration_buffer.total_seconds() / 60
     planned = [
-        Watched(key=need.key, label=need.label, ready_by=need.ready_by, level=need.level)
+        Watched(
+            key=need.key,
+            label=need.label,
+            ready_by=need.ready_by,
+            level=need.level,
+            buffer_minutes=buffer_minutes if need.reason is Reason.CALIBRATION else None,
+        )
         for need in plan.needs
         if need.ready_by > now
     ]
@@ -310,6 +332,8 @@ def score(
             "needed": round(need.level, 1),
             "had": level,
         }
+        if need.buffer_minutes is not None:
+            data["buffer_minutes"] = need.buffer_minutes
         title = f"{need.label} {_time(need.ready_by, tz)}"
         if level is None:
             drafts.append(
@@ -332,6 +356,33 @@ def score(
             )
         )
     return drafts, [need for need in watch if need.ready_by > now]
+
+
+def calibration_buffer(entries: Sequence[Entry], *, power_kw: float, capacity_kwh: float) -> timedelta:
+    """How early the next calibration charge starts, learned from the last one's outcome.
+
+    A miss adds the time the shortfall would have taken; a hit takes a little off, to find the least that works.
+    """
+    last = next(
+        (
+            entry
+            for entry in reversed(entries)
+            if entry.kind is Kind.OUTCOME and entry.data.get("need", "").startswith(f"{Reason.CALIBRATION}-")
+        ),
+        None,
+    )
+    if last is None:
+        return timedelta()
+    # Outcomes from before the buffer used none.
+    used = timedelta(minutes=last.data.get("buffer_minutes", 0.0))
+    match last.data["outcome"]:
+        case Outcome.MISSED:
+            learned = used + timedelta(hours=max(0.0, last.data["short"]) / 100 * capacity_kwh / power_kw)
+        case Outcome.MET:
+            learned = used - BUFFER_STEP
+        case _:
+            learned = used
+    return min(MAX_BUFFER, max(timedelta(), learned))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
