@@ -281,6 +281,13 @@ def _current(reading: Reading, amps: int | None, budget: Budget) -> tuple[Comman
     return command, None
 
 
+def owner_limit(reading: Reading, seen: float | None) -> float | None:
+    """The limit the Owner set on the car since Active mode last saw it, or None when it has not changed."""
+    if reading.limit is None or seen is None or reading.limit == seen:
+        return None
+    return reading.limit
+
+
 def finished(reading: Reading, charge_now: ChargeNow | None) -> bool:
     """Whether the override has ended: the car reached its level or was unplugged."""
     if charge_now is None:

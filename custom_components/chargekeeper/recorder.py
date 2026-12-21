@@ -104,6 +104,8 @@ class Recorder:
         self.levels: tuple[tuple[datetime, float], ...] = ()
         self.budget = Budget()
         self.charge_now: ChargeNow | None = None
+        # The charge limit Active mode last saw or set, so a change the Owner makes on the car stands out.
+        self.limit_seen: float | None = None
         # What following export remembers between checks.
         self.follow = Follow()
         # The forecast surplus each hour, and the surplus seen each hour, from which a weather forecast learns.
@@ -137,6 +139,7 @@ class Recorder:
             self.budget = Budget.from_json(stored["budget"])
             self.charge_now = None if stored["charge_now"] is None else ChargeNow.from_json(stored["charge_now"])
             self.follow = Follow.from_json(stored.get("follow", Follow().to_json()))
+            self.limit_seen = stored.get("limit_seen")
         if (stored := await self._notices_store.async_load()) is not None:
             self.sent = {key: Sent.from_json(sent) for key, sent in stored["sent"].items()}
             self.skipped = {key: datetime.fromisoformat(until) for key, until in stored["skipped"].items()}
@@ -195,6 +198,13 @@ class Recorder:
         self._active_store.async_delay_save(self._active_json, SAVE_DELAY_SECONDS)
 
     @callback
+    def record_limit(self, limit: float | None) -> None:
+        """Keep the charge limit Active mode last saw or set. None forgets it, as Passive mode does."""
+        if limit != self.limit_seen:
+            self.limit_seen = limit
+            self._active_store.async_delay_save(self._active_json, SAVE_DELAY_SECONDS)
+
+    @callback
     def record_follow(self, follow: Follow) -> None:
         """Keep what following export remembers."""
         if follow != self.follow:
@@ -239,6 +249,7 @@ class Recorder:
             "budget": self.budget.to_json(),
             "charge_now": None if self.charge_now is None else self.charge_now.to_json(),
             "follow": self.follow.to_json(),
+            "limit_seen": self.limit_seen,
         }
 
     def _places_json(self) -> dict[str, Any]:

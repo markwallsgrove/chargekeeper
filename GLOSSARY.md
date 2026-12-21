@@ -66,7 +66,7 @@
 
 **Charger switch**: the charger's own switch that pauses and resumes charging, such as the Zaptec charging switch. A plug charger has none.
 
-**Charge now**: the Owner's override in Active mode: charge now to a level, the top of the health band unless the Owner says otherwise, until the car reaches it or is unplugged. Then the plan takes over.
+**Charge now**: the Owner's override in Active mode: charge now to a level, the top of the health band unless the Owner says otherwise, until the car reaches it or is unplugged. Then the plan takes over. A charge limit the Owner sets on the car starts one to that limit.
 
 **Readiness report**: how the car would have done on its shadow plans over the logged days: the days it would have been ready for each departure, and how much less time it would have spent above the health band. It says the car is ready for Active mode once four weeks are learned.
 

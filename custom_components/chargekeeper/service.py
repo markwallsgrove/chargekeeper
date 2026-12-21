@@ -934,6 +934,7 @@ def set_mode(hass: HomeAssistant, car: Car, mode: Mode, *, confirm: bool = False
         hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_MODE: mode.value})
         if mode is Mode.PASSIVE:
             _recorder(hass, car).set_charge_now(None)
+            _recorder(hass, car).record_limit(None)
             hass.async_create_task(hand_back(hass, car))
         else:
             hass.async_create_task(drive(hass, Car.from_entry(entry)))
@@ -1039,6 +1040,11 @@ async def drive(hass: HomeAssistant, car: Car) -> None:
             recorder.decisions.add(decisions.waiting_draft(result.level_seen_at, result.tz), dt_util.now())
             return
         reading = _reading(hass, car)
+        # A limit the Owner set on the car charges the car to it, then the plan puts its own limit back.
+        if (owner := active.owner_limit(reading, recorder.limit_seen)) is not None:
+            recorder.set_charge_now(ChargeNow(level=owner, since=reading.now))
+        if reading.limit is not None:
+            recorder.record_limit(reading.limit)
         if active.finished(reading, recorder.charge_now):
             recorder.set_charge_now(None)
         following = _solar(hass, car, result, reading)
@@ -1053,6 +1059,9 @@ async def drive(hass: HomeAssistant, car: Car) -> None:
             # Spent before the commands go out, so a second run cannot send them again.
             recorder.budget = active.spent(recorder.budget, sent, reading)
             results = await _send(hass, car, sent)
+        for command, error in results:
+            if command.role is Role.CHARGE_LIMIT and error is None:
+                recorder.record_limit(command.value)
         if (draft := decisions.act_draft(decision, results, reading.level, result.tz)) is not None:
             recorder.decisions.add(draft, dt_util.now())
 

@@ -15,6 +15,7 @@ from custom_components.chargekeeper.active import (
     decide,
     finished,
     limit,
+    owner_limit,
     spent,
     target,
 )
@@ -54,6 +55,13 @@ def test_the_target_is_the_override_or_the_charge_running_now() -> None:
     assert target([CHARGE], NOW, None) == 70
     assert target([CHARGE], NOW + timedelta(hours=2), None) is None
     assert target([CHARGE], NOW, ChargeNow(level=90, since=NOW)) == 90
+
+
+def test_the_owner_set_the_limit_when_it_moved_from_the_one_last_seen() -> None:
+    assert owner_limit(replace(READING, limit=80), 70) == 80
+    assert owner_limit(READING, 70) is None
+    assert owner_limit(READING, None) is None
+    assert owner_limit(replace(READING, limit=None), 70) is None
 
 
 def test_the_target_is_the_need_not_where_the_charge_is_planned_to_end() -> None:
