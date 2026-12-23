@@ -5,7 +5,7 @@ from enum import StrEnum
 DOMAIN = "chargekeeper"
 API_ID = DOMAIN
 API_NAME = "Chargekeeper"
-VERSION = "0.13.2"
+VERSION = "0.14.0"
 
 CONF_NAME = "name"
 CONF_TAG = "tag"

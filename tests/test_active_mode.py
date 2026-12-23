@@ -230,6 +230,49 @@ async def test_charge_now_to_a_level_and_cancel_it(
     assert devices.sent[3:] == [("turn_off", CHARGER_SWITCH, None)]
 
 
+@pytest.mark.usefixtures("active")
+async def test_a_limit_the_owner_sets_on_the_car_charges_to_it_then_rests(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, devices: Devices
+) -> None:
+    hass.states.async_set(LEVEL, "73")
+    await _at(hass, freezer, 15)
+    devices.sent.clear()
+
+    # The Owner raises the limit in the car's app: Active mode leaves it and lets the car charge.
+    hass.states.async_set(LIMIT, "80")
+    await hass.async_block_till_done()
+
+    assert devices.sent == [("turn_on", CHARGER_SWITCH, None)]
+    assert (await _plan(hass))["charge_now"] == {"level": 80, "since": "2026-12-01T20:15:00+00:00"}
+    await _at(hass, freezer, 25)
+    assert devices.sent == [("turn_on", CHARGER_SWITCH, None)]
+
+    hass.states.async_set(LEVEL, "80")
+    await _at(hass, freezer, 30)
+
+    # Charged: the limit goes back to the top of the band and the charger stops.
+    assert devices.sent[1:] == [("set_value", LIMIT, 60), ("turn_off", CHARGER_SWITCH, None)]
+    assert (await _plan(hass))["charge_now"] is None
+
+
+@pytest.mark.usefixtures("active")
+async def test_a_limit_seen_before_active_mode_is_not_the_owners_override(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, devices: Devices
+) -> None:
+    error, _ = await _call(hass, "set_mode", {"car": "Tessi", "mode": "passive"})
+    assert not error
+    hass.states.async_set(LIMIT, "80")
+    await _at(hass, freezer, 15)
+    devices.sent.clear()
+
+    error, _ = await _call(hass, "set_mode", {"car": "Tessi", "mode": "active", "confirm": True})
+    await hass.async_block_till_done()
+
+    assert not error
+    assert devices.sent == [("set_value", LIMIT, 60), ("turn_off", CHARGER_SWITCH, None)]
+    assert (await _plan(hass))["charge_now"] is None
+
+
 @pytest.mark.usefixtures("passive")
 async def test_charge_now_needs_active_mode(hass: HomeAssistant) -> None:
     error, data = await _call(hass, "charge_now", {"car": "Tessi"})
