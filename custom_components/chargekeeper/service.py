@@ -635,6 +635,7 @@ def _plan_from(hass: HomeAssistant, car: Car) -> tuple[Plan, float]:
         calibration_buffer=decisions.calibration_buffer(
             _recorder(hass, car).decisions.entries, power_kw=power_kw, capacity_kwh=capacity_kwh
         ),
+        running=planner.running(_recorder(hass, car).shadow, now),
     )
     result = planner.plan(situation)
     if seen_at is None:

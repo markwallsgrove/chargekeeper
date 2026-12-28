@@ -253,6 +253,8 @@ class Situation:
     level_seen_at: datetime | None = None
     # How much earlier a calibration charge starts than its energy needs, learned from past calibration charges.
     calibration_buffer: timedelta = timedelta()
+    # The keys of needs whose grid charge has started: it runs on from now rather than move later.
+    running: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -448,14 +450,17 @@ def _charge(
     if need.ready_by <= earliest:
         return None, None
     energy = (need.level - expected) / 100 * situation.capacity_kwh
-    if (sunlit := _sun_first(situation, need, uses, charges, slots, earliest=earliest, energy=energy)) is not None:
+    # A charge that has started runs on from now: moved later or to the sun, it would stop the car only to start again.
+    started = need.key in situation.running
+    sunlit = None if started else _sun_first(situation, need, uses, charges, slots, earliest=earliest, energy=energy)
+    if sunlit is not None:
         return sunlit
     wall_kw = situation.power_kw / situation.efficiency
     # A calibration charge starts early, for the slow start and the slower charging near full.
     buffer = situation.calibration_buffer if need.reason is Reason.CALIBRATION else timedelta()
-    block = cheapest_block(
-        slots, earliest, need.ready_by, timedelta(hours=energy / situation.power_kw) + buffer, wall_kw
-    )
+    duration = timedelta(hours=energy / situation.power_kw) + buffer
+    latest = min(need.ready_by, earliest + duration) if started else need.ready_by
+    block = cheapest_block(slots, earliest, latest, duration, wall_kw)
     # In UTC: Python subtracts two times in one zone by the wall clock, which is wrong across a clock change.
     start, end = (earliest, need.ready_by) if block is None else (block.start, block.end)
     start, end = start.astimezone(UTC), end.astimezone(UTC)
@@ -731,10 +736,21 @@ class Comparison:
 
 
 def shadow(log: Sequence[Charge], latest: Plan) -> tuple[Charge, ...]:
-    """The shadow log after a new plan: charges that started stay as planned, the rest follow the new plan."""
+    """The shadow log after a new plan: charges that started stay as planned, the rest follow the new plan.
+
+    A need has one charge in the log: a replan never logs a second for a need whose charge started.
+    """
     now = latest.planned_at
     kept = [charge for charge in log if charge.start <= now and charge.end > now - timedelta(days=SHADOW_DAYS)]
-    return (*kept, *(charge for charge in latest.charges if charge.start > now))
+    started = {charge.need for charge in kept if charge.need}
+    return (*kept, *(charge for charge in latest.charges if charge.start >= now and charge.need not in started))
+
+
+def running(log: Sequence[Charge], now: datetime) -> frozenset[str]:
+    """The keys of needs whose grid charge in the shadow log has started and not yet ended."""
+    return frozenset(
+        charge.need for charge in log if charge.need and not charge.solar and charge.start <= now < charge.end
+    )
 
 
 def compare(log: Sequence[Charge], sessions: Sequence[ChargeSession], now: datetime, tz: tzinfo) -> list[Comparison]:
