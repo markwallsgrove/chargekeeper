@@ -18,6 +18,7 @@ from custom_components.chargekeeper.planner import (
     last_full,
     margin,
     plan,
+    running,
     settings,
     shadow,
 )
@@ -407,6 +408,59 @@ def test_started_shadow_charges_stay_as_planned() -> None:
     assert Charge.from_json({k: v for k, v in old.to_json().items() if k != "need"}).need == ""
 
 
+def test_a_replan_never_logs_a_second_charge_for_a_need_whose_charge_started() -> None:
+    slots = [Slot(start=NOW.astimezone(UTC), end=(NOW + timedelta(days=9)).astimezone(UTC), price=0.25)]
+    first = plan(_situation(slots=slots)).charges[0]
+    later = first.start + timedelta(minutes=10)
+
+    # The car charged faster than planned, so the replan's charge for the same need starts later.
+    replan = plan(_situation(now=later, level=first.level_from + 5, slots=slots))
+    log = shadow(shadow((), plan(_situation(slots=slots))), replan)
+
+    assert [charge.need for charge in log].count(first.need) == 1
+    assert replan.charges[0].start > later
+
+
+def test_a_charge_that_starts_as_it_is_planned_is_logged() -> None:
+    latest = plan(_situation(now=_at(2, 5), level=0, settings=DEFAULTS[Chemistry.LFP]))
+
+    assert latest.charges[0].start == latest.planned_at
+    assert shadow((), latest)[0] == latest.charges[0]
+
+
+def test_a_started_grid_charge_runs_on_from_now_rather_than_move_later() -> None:
+    slots = [Slot(start=NOW.astimezone(UTC), end=(NOW + timedelta(days=9)).astimezone(UTC), price=0.25)]
+    first = plan(_situation(slots=slots)).charges[0]
+    later = first.start + timedelta(minutes=10)
+
+    replan = plan(_situation(now=later, level=first.level_from + 5, slots=slots, running=frozenset({first.need})))
+
+    charge = replan.charges[0]
+    assert (charge.need, charge.start) == (first.need, later)
+    assert charge.end == later + timedelta(hours=charge.energy_kwh / 7)
+    assert not charge.short
+
+
+def test_a_running_charge_without_the_time_left_runs_to_the_need_and_falls_short() -> None:
+    first = plan(_situation(now=_at(2, 5), level=0, settings=DEFAULTS[Chemistry.LFP])).charges[0]
+
+    replan = plan(
+        _situation(now=_at(2, 5, 10), level=1, settings=DEFAULTS[Chemistry.LFP], running=frozenset({first.need}))
+    )
+
+    assert (replan.charges[0].start, replan.charges[0].end, replan.charges[0].short) == (_at(2, 5, 10), first.end, True)
+
+
+def test_the_running_needs_are_the_started_grid_charges_not_yet_ended() -> None:
+    started = _charge(_at(2, 1))
+    ended = replace(_charge(_at(1, 1)), need="departure-2026-11-01")
+    future = replace(_charge(_at(3, 1)), need="departure-2026-11-03")
+    solar = replace(_charge(_at(2, 1)), need="cal-sunny", solar=True)
+    unkeyed = replace(_charge(_at(2, 1)), need="")
+
+    assert running([started, ended, future, solar, unkeyed], _at(2, 1, 30)) == frozenset({started.need})
+
+
 def test_the_shadow_plan_is_compared_with_what_the_car_did() -> None:
     log = [_charge(_at(2, 1)), _charge(_at(2, 3)), _charge(_at(3, 1), cost=None), _charge(_at(9, 1))]
     sessions = [_session(_at(2, 7), 70, 8), _session(_at(2, 9), 90, 3, "away")]
@@ -487,6 +541,14 @@ def test_an_event_waits_for_sun_that_beats_it_by_the_margin_with_a_grid_fallback
     assert "Grid fallback Sat 14:07 to 16:00 stays booked" in text
     assert "from spare solar" in explain(result)[4].text
     assert plan(_situation(events=[BATH], sun=_sun(7, range(8, 15), 4.0))).charges[-1].cost is None
+
+
+def test_a_running_grid_charge_does_not_wait_for_the_sun() -> None:
+    result = plan(
+        _situation(events=[BATH], sun=_sun(7, range(8, 15), 4.0), export_price=0.15, running=frozenset({"cal-Bath"}))
+    )
+
+    assert (result.charges[-1].need, result.charges[-1].solar, result.fallbacks) == ("cal-Bath", False, ())
 
 
 @pytest.mark.parametrize(

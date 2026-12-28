@@ -159,6 +159,20 @@ async def test_active_mode_asks_first_then_follows_the_plan(
 
 
 @pytest.mark.usefixtures("active")
+async def test_a_planned_charge_that_started_runs_on_when_the_car_charges_faster_than_planned(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, devices: Devices
+) -> None:
+    await _at(hass, freezer, 6.5 * 60)
+    devices.sent.clear()
+
+    # Faster than planned: the rest of the charge now fits later, but it has started, so it runs on.
+    hass.states.async_set(LEVEL, "55")
+    await _at(hass, freezer, 6.75 * 60)
+
+    assert devices.sent == []
+
+
+@pytest.mark.usefixtures("active")
 async def test_an_offline_car_waits_for_its_limit_but_the_charger_acts(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, devices: Devices
 ) -> None:
