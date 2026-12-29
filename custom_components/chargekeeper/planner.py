@@ -450,6 +450,9 @@ def _charge(
     if need.ready_by <= earliest:
         return None, None
     energy = (need.level - expected) / 100 * situation.capacity_kwh
+    # Float noise can leave a need short by less than a microsecond of charging: the need is met.
+    if timedelta(hours=energy / situation.power_kw) == timedelta():
+        return None, None
     # A charge that has started runs on from now: moved later or to the sun, it would stop the car only to start again.
     started = need.key in situation.running
     sunlit = None if started else _sun_first(situation, need, uses, charges, slots, earliest=earliest, energy=energy)
