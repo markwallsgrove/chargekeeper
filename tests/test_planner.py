@@ -282,6 +282,15 @@ def test_a_need_without_enough_time_falls_short() -> None:
     assert "falls short" in explain(result)[4].text
 
 
+def test_a_need_short_by_float_noise_is_met() -> None:
+    idle = _profile([HOME_DAY] * 7, {}, Pattern.IRREGULAR)
+    noise = _event(_at(2, 8), 70 + 1e-9, "Noise")
+
+    result = plan(_situation(profile=idle, level=70, events=[noise]))
+
+    assert result.charges == ()
+
+
 def test_a_full_car_with_no_use_needs_no_charge() -> None:
     idle = _profile([HOME_DAY] * 7, {}, Pattern.IRREGULAR)
 
