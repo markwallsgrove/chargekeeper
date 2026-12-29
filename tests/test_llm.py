@@ -1,5 +1,6 @@
 from typing import Any
 
+from homeassistant.components import llm as llm_component
 from homeassistant.components.mcp_server.server import _format_tool
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er, llm
@@ -36,6 +37,13 @@ async def test_the_api_lists_every_tool_over_mcp(hass: HomeAssistant, loaded_ent
         listed = _format_tool(tool, api.custom_serializer)
         assert listed.description
         assert listed.inputSchema["type"] == "object"
+
+
+async def test_the_llm_integration_finds_no_tools_platform(hass: HomeAssistant, loaded_entry: MockConfigEntry) -> None:
+    # The llm integration loads any <integration>.llm module as a tools platform.
+    platforms = await hass.data[llm_component.DATA_PLATFORMS].async_get_platforms()
+
+    assert DOMAIN not in platforms
 
 
 async def test_status_of_every_car(hass: HomeAssistant, loaded_entry: MockConfigEntry) -> None:

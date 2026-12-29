@@ -17,7 +17,7 @@ from . import notify, panel, service
 from .chemistry import parse_vin
 from .const import CONF_ENTITIES, DOMAIN, Mode, Role
 from .decision_log import DecisionLog
-from .llm import ChargekeeperAPI
+from .llm_api import ChargekeeperAPI
 from .mapping import tesla_entities, zaptec_entities
 from .recorder import STORAGE_VERSION, STORES, Recorder, store_key
 from .service import Car
