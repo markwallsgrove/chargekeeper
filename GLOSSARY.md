@@ -22,7 +22,7 @@
 
 **Need**: a charge level the car must reach by a time, from a calendar event, the Owner or a learned departure.
 
-**Car tag**: the text in a calendar event that marks it as a need for one car, such as `#tessi 80%`.
+**Car tag**: the text in a calendar event's title or description that marks it as a need for one car, such as `#tessi 80%`. A tag in the title wins.
 
 **State of health**: usable capacity now as a share of usable capacity when new.
 

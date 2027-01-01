@@ -208,11 +208,16 @@ async def test_only_events_with_the_car_tag_are_kept_or_looked_up(
         {"start": "2026-12-14T10:00:00+00:00", "summary": "Standup #work", "location": "Office"},
         {"start": "2026-12-14T11:00:00+00:00", "summary": "Trip #TESSI 90%"},
         {"start": "2026-12-14T12:00:00+00:00", "summary": "Football #car"},
+        {"start": "2026-12-14T13:00:00+00:00", "summary": "Charge", "description": "#tessi 100%"},
     ]
 
     await _watch(hass, loaded_entry)
 
-    assert [event.summary for event in loaded_entry.runtime_data.events] == ["Trip #TESSI 90%", "Football #car"]
+    assert [event.summary for event in loaded_entry.runtime_data.events] == [
+        "Trip #TESSI 90%",
+        "Football #car",
+        "Charge",
+    ]
     assert aioclient_mock.call_count == 0
 
 

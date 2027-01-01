@@ -291,7 +291,7 @@ class Recorder:
                     for calendar, found in calendars_found.items()
                     for event in found["events"]
                 )
-                self.events = tuple(event for event in read if mentions_car(tag, event.summary))
+                self.events = tuple(event for event in read if mentions_car(tag, event))
         await self._geocode({event.location for event in self.events if event.location is not None})
         self._notify()
 
