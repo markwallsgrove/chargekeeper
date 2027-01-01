@@ -129,11 +129,6 @@ def list_needs(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     return service.list_needs(hass, service.find_car(hass, data["car"]))
 
 
-def set_calendars(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
-    """Watch calendars for the car's events."""
-    return service.set_calendars(hass, service.find_car(hass, data["car"]), data["calendars"])
-
-
 def add_need(hass: HomeAssistant, data: dict[str, Any]) -> JsonObjectType:
     """Add a need by hand."""
     car = service.find_car(hass, data["car"])
@@ -478,27 +473,13 @@ SPECS: tuple[Spec, ...] = (
         name="list_needs",
         title="List needs",
         description=(
-            "The levels the car must reach for the next two weeks: from events with the car tag in the watched "
-            "calendars, and the needs added with add_need. Each says why its level. Tagged events that give no need "
+            "The levels the car must reach for the next two weeks: from events with the car tag in any "
+            "calendar, and the needs added with add_need. Each says why its level. Tagged events that give no need "
             "come back as ignored."
         ),
         schema={p.Required("car", description="Name or car tag"): CAR},
         annotations=READ,
         handler=list_needs,
-    ),
-    Spec(
-        name="set_calendars",
-        title="Set watched calendars",
-        description=(
-            "The calendars whose events with the car tag (#tessi, #tessi 80%, #tessi 250km) are needs. "
-            "Replaces the list; an empty list watches none."
-        ),
-        schema={
-            p.Required("car", description="Name or car tag"): CAR,
-            p.Required("calendars", description="Calendar entity ids, such as calendar.family"): [str],
-        },
-        annotations=CHANGE,
-        handler=set_calendars,
     ),
     Spec(
         name="add_need",

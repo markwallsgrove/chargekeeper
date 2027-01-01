@@ -1,6 +1,6 @@
 """Record one car's charge sessions and use from the states its integrations already poll. It never asks the car.
 
-It also reads the Owner's watched calendars and looks up event locations on OpenStreetMap, as needs come from them.
+It also reads every calendar and looks up event locations on OpenStreetMap, as needs come from them.
 """
 
 import asyncio
@@ -12,7 +12,7 @@ from typing import Any
 import aiohttp
 from homeassistant.components.energy.types import GetSolarForecastType
 from homeassistant.components.energy.websocket_api import async_get_energy_platforms
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfLength
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, UnitOfLength
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -46,6 +46,11 @@ _LOGGER = logging.getLogger(__name__)
 
 NO_VALUE = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN})
 NUMERIC_ROLES = frozenset({Role.LEVEL, Role.ENERGY_ADDED, Role.WALL_ENERGY, Role.ODOMETER})
+
+
+def watched_calendars(hass: HomeAssistant) -> tuple[str, ...]:
+    """Every calendar in Home Assistant: the car tag picks out the events that are needs."""
+    return tuple(sorted(hass.states.async_entity_ids(Platform.CALENDAR)))
 
 
 def store_key(entry_id: str, name: str) -> str:
@@ -257,8 +262,9 @@ class Recorder:
             name: None if place is None else [place.latitude, place.longitude] for name, place in self.places.items()
         }
 
-    async def async_refresh_calendars(self, calendars: Sequence[str]) -> None:
-        """Read the watched calendars ahead, look up new locations, then plan again."""
+    async def async_refresh_calendars(self) -> None:
+        """Read every calendar ahead, look up new locations, then plan again."""
+        calendars = watched_calendars(self._hass)
         if not calendars:
             self.events = ()
         else:

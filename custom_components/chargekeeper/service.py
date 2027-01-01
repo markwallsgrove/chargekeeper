@@ -24,7 +24,6 @@ from .active import COMMAND_BUDGET, ChargeNow, Command
 from .chemistry import Chemistry, ChemistrySource
 from .const import (
     CHARGER_ROLES,
-    CONF_CALENDARS,
     CONF_CAPACITY,
     CONF_CHEMISTRY,
     CONF_CHEMISTRY_SOURCE,
@@ -47,7 +46,7 @@ from .mapping import ZAPTEC_DOMAIN
 from .needs import Ignored, Manual, Need, Place
 from .notify import Action, Button, Notice, Sent
 from .planner import HORIZON, Charge, Comparison, Plan, PlanError, Reason, Situation
-from .recorder import NO_VALUE, Recorder
+from .recorder import NO_VALUE, Recorder, watched_calendars
 from .sessions import HEALTH_SESSIONS, MIN_RISE_PERCENT, ChargeSession, History, usable_capacity_kwh
 from .tariff import RATES_ATTRIBUTE, Slot, Tariff, TariffError, block_cost, forecast_slots, scheduled_slots
 from .usage import WEEKDAYS, WINDOW_DAYS, Profile, Trip, profile
@@ -100,8 +99,7 @@ class Car:
     tariff: Tariff | None = None
     # The Owner's planner settings. Settings left out follow the chemistry's defaults.
     settings: Mapping[str, Any] = field(default_factory=dict)
-    # The calendars whose tagged events are needs, and the needs the Owner added.
-    calendars: tuple[str, ...] = ()
+    # The needs the Owner added.
     needs: tuple[Manual, ...] = ()
     mode: Mode = Mode.PASSIVE
     # The notify service that tells the Owner, such as notify.mobile_app_pixel. None sends nothing.
@@ -124,7 +122,6 @@ class Car:
             entities={Role(role): entity_id for role, entity_id in entry.data[CONF_ENTITIES].items()},
             tariff=None if CONF_TARIFF not in entry.data else Tariff.from_json(entry.data[CONF_TARIFF]),
             settings=entry.data.get(CONF_SETTINGS, {}),
-            calendars=tuple(entry.data.get(CONF_CALENDARS, ())),
             needs=tuple(Manual.from_json(need) for need in entry.data.get(CONF_NEEDS, ())),
             mode=Mode(entry.data.get(CONF_MODE, Mode.PASSIVE)),
             notify=entry.data.get(CONF_NOTIFY),
@@ -791,7 +788,7 @@ def _context(hass: HomeAssistant, car: Car) -> needs.Context:
 
 
 def event_needs(hass: HomeAssistant, car: Car) -> tuple[tuple[Need, ...], tuple[Ignored, ...]]:
-    """The needs from the car's watched calendars and the Owner, and the tagged events that give none."""
+    """The needs from the calendars and the Owner, and the tagged events that give none."""
     return needs.needs(_context(hass, car), _recorder(hass, car).events, car.needs)
 
 
@@ -815,25 +812,12 @@ def list_needs(hass: HomeAssistant, car: Car) -> JsonObjectType:
     return {
         "car": car.name,
         "tag": car.tag,
-        "calendars": list(car.calendars),
+        "calendars": list(watched_calendars(hass)),
         "kwh_per_km": round(needs.kwh_per_km(context.learned, context.now.date()), 3),
         "winter_factor": round(needs.winter_factor(context.learned), 2),
         "needs": [need_json(need) for need in found],
         "ignored": [{"label": event.label, "at": _local(event.at), "reason": event.reason} for event in ignored],
     }
-
-
-def set_calendars(hass: HomeAssistant, car: Car, calendars: list[str]) -> JsonObjectType:
-    """Watch these calendars for events with the car tag, and read them now."""
-    unknown = [
-        entity_id for entity_id in calendars if not entity_id.startswith("calendar.") or not hass.states.get(entity_id)
-    ]
-    if unknown:
-        raise ChargekeeperError("unknown_calendar", f"No calendar is called {', '.join(unknown)}.")
-    entry = hass.config_entries.async_get_known_entry(car.entry_id)
-    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_CALENDARS: calendars})
-    hass.async_create_task(_recorder(hass, car).async_refresh_calendars(calendars))
-    return {"car": car.name, "tag": car.tag, "calendars": list[JsonValueType](calendars)}
 
 
 def add_need(

@@ -56,7 +56,7 @@
 
 **Plan explanation**: why the plan is what it is, in four steps: hard limits, need, rest from grid, charges.
 
-**Watched calendar**: a Home Assistant calendar whose events with a car tag become needs.
+**Watched calendar**: every Home Assistant calendar. Its events with a car tag become needs.
 
 **Event need**: a need from a watched calendar or one the Owner adds. Its level comes from the car tag (`#tessi 80%` or `#tessi 250km`), else from the trip to the event's location and back, else a full battery.
 
