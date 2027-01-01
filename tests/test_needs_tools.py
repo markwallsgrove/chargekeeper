@@ -95,7 +95,7 @@ async def _ok(hass: HomeAssistant, name: str, args: dict[str, Any]) -> dict[str,
 async def _watch(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     """Add the family calendar and read it, as the next calendar refresh would."""
     hass.states.async_set(FAMILY, "off")
-    await entry.runtime_data.async_refresh_calendars()
+    await entry.runtime_data.async_refresh_calendars("#tessi")
     await hass.async_block_till_done()
 
 
@@ -123,7 +123,7 @@ async def test_tagged_events_in_every_calendar_are_needs(
     assert data["ignored"] == []
     assert {call[3]["User-Agent"] for call in nominatim.mock_calls} == {USER_AGENT}
     # Each place is looked up once.
-    await loaded_entry.runtime_data.async_refresh_calendars()
+    await loaded_entry.runtime_data.async_refresh_calendars("#tessi")
     assert nominatim.call_count == 2
 
 
@@ -176,7 +176,7 @@ async def test_a_calendar_that_fails_keeps_its_events(
     await _watch(hass, loaded_entry)
     calendars.error = True
 
-    await loaded_entry.runtime_data.async_refresh_calendars()
+    await loaded_entry.runtime_data.async_refresh_calendars("#tessi")
 
     assert len((await _ok(hass, "list_needs", {}))["needs"]) == 2
     assert "Could not read the calendars calendar.family: calendar offline" in caplog.text
@@ -191,9 +191,29 @@ async def test_no_calendars_means_no_calendar_needs(
 ) -> None:
     await _watch(hass, loaded_entry)
     hass.states.async_remove(FAMILY)
-    await loaded_entry.runtime_data.async_refresh_calendars()
+    await loaded_entry.runtime_data.async_refresh_calendars("#tessi")
 
     assert (await _ok(hass, "list_needs", {}))["needs"] == []
+
+
+@pytest.mark.usefixtures("london")
+async def test_only_events_with_the_car_tag_are_kept_or_looked_up(
+    hass: HomeAssistant,
+    calendars: Calendars,
+    aioclient_mock: AiohttpClientMocker,
+    loaded_entry: MockConfigEntry,
+) -> None:
+    calendars.events = [
+        {"start": "2026-12-14T09:00:00+00:00", "summary": "Dentist", "location": "Harley Street"},
+        {"start": "2026-12-14T10:00:00+00:00", "summary": "Standup #work", "location": "Office"},
+        {"start": "2026-12-14T11:00:00+00:00", "summary": "Trip #TESSI 90%"},
+        {"start": "2026-12-14T12:00:00+00:00", "summary": "Football #car"},
+    ]
+
+    await _watch(hass, loaded_entry)
+
+    assert [event.summary for event in loaded_entry.runtime_data.events] == ["Trip #TESSI 90%", "Football #car"]
+    assert aioclient_mock.call_count == 0
 
 
 @pytest.mark.usefixtures("london")

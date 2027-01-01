@@ -25,7 +25,7 @@ from . import planner, sessions, solar, usage
 from .active import Budget, ChargeNow
 from .const import DOMAIN, VERSION, Role
 from .decision_log import DecisionLog
-from .needs import LOOKAHEAD, CalendarEvent, Place
+from .needs import LOOKAHEAD, CalendarEvent, Place, mentions_car
 from .notify import Sent
 from .planner import SHADOW_DAYS, Charge, Plan
 from .sessions import POLL_SECONDS, SESSION_ROLES, History, Poll
@@ -262,8 +262,11 @@ class Recorder:
             name: None if place is None else [place.latitude, place.longitude] for name, place in self.places.items()
         }
 
-    async def async_refresh_calendars(self) -> None:
-        """Read every calendar ahead, look up new locations, then plan again."""
+    async def async_refresh_calendars(self, tag: str) -> None:
+        """Read every calendar ahead, keep the events tagged for this car, look up their new locations, then plan again.
+
+        Untagged events are dropped at once, so their details stay private and their locations go to no lookup.
+        """
         calendars = watched_calendars(self._hass)
         if not calendars:
             self.events = ()
@@ -283,11 +286,12 @@ class Recorder:
             else:
                 tz = dt_util.get_default_time_zone()
                 calendars_found: dict[str, Any] = dict(response or {})
-                self.events = tuple(
+                read = (
                     CalendarEvent.from_response(calendar, event, tz)
                     for calendar, found in calendars_found.items()
                     for event in found["events"]
                 )
+                self.events = tuple(event for event in read if mentions_car(tag, event.summary))
         await self._geocode({event.location for event in self.events if event.location is not None})
         self._notify()
 

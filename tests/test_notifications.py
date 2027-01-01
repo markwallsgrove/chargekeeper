@@ -299,7 +299,7 @@ async def test_a_plain_car_tag_with_two_cars_is_flagged(
     calendars = Calendars(hass)
     calendars.events = [{"start": "2026-12-14T18:00:00+00:00", "summary": "Football #car"}]
     hass.states.async_set("calendar.family", "off")
-    await tessi.runtime_data.async_refresh_calendars()
+    await tessi.runtime_data.async_refresh_calendars("#tessi")
     await _entry(hass, config_entry, name="Zoe", **{CONF_NOTIFY: PHONE})
 
     await _at(hass, freezer, 5)

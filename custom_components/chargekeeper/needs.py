@@ -200,6 +200,12 @@ def _tag(context: Context, summary: str) -> re.Match[str] | None:
     return None
 
 
+def mentions_car(tag: str, summary: str) -> bool:
+    """Whether the title carries this car's tag or the plain car tag."""
+    own = tag.removeprefix("#").casefold()
+    return any(match.group("tag").casefold() in {own, PLAIN_TAG} for match in TAG.finditer(summary))
+
+
 def _plain(summary: str) -> bool:
     return any(match.group("tag").casefold() == PLAIN_TAG for match in TAG.finditer(summary))
 
