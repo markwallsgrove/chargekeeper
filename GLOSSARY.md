@@ -22,7 +22,7 @@
 
 **Need**: a charge level the car must reach by a time, from a calendar event, the Owner or a learned departure.
 
-**Car tag**: the text in a calendar event that marks it as a need for one car, such as `#tessi 80%`.
+**Car tag**: the text in a calendar event's title or description that marks it as a need for one car, such as `#tessi 80%`. A tag in the title wins.
 
 **State of health**: usable capacity now as a share of usable capacity when new.
 
@@ -56,7 +56,7 @@
 
 **Plan explanation**: why the plan is what it is, in four steps: hard limits, need, rest from grid, charges.
 
-**Watched calendar**: a Home Assistant calendar whose events with a car tag become needs.
+**Watched calendar**: every Home Assistant calendar. Its events with a car tag become needs.
 
 **Event need**: a need from a watched calendar or one the Owner adds. Its level comes from the car tag (`#tessi 80%` or `#tessi 250km`), else from the trip to the event's location and back, else a full battery.
 

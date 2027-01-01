@@ -1,6 +1,6 @@
 """Record one car's charge sessions and use from the states its integrations already poll. It never asks the car.
 
-It also reads the Owner's watched calendars and looks up event locations on OpenStreetMap, as needs come from them.
+It also reads every calendar and looks up event locations on OpenStreetMap, as needs come from them.
 """
 
 import asyncio
@@ -12,7 +12,7 @@ from typing import Any
 import aiohttp
 from homeassistant.components.energy.types import GetSolarForecastType
 from homeassistant.components.energy.websocket_api import async_get_energy_platforms
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfLength
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, UnitOfLength
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -25,7 +25,7 @@ from . import planner, sessions, solar, usage
 from .active import Budget, ChargeNow
 from .const import DOMAIN, VERSION, Role
 from .decision_log import DecisionLog
-from .needs import LOOKAHEAD, CalendarEvent, Place
+from .needs import LOOKAHEAD, CalendarEvent, Place, mentions_car
 from .notify import Sent
 from .planner import SHADOW_DAYS, Charge, Plan
 from .sessions import POLL_SECONDS, SESSION_ROLES, History, Poll
@@ -46,6 +46,11 @@ _LOGGER = logging.getLogger(__name__)
 
 NO_VALUE = frozenset({STATE_UNAVAILABLE, STATE_UNKNOWN})
 NUMERIC_ROLES = frozenset({Role.LEVEL, Role.ENERGY_ADDED, Role.WALL_ENERGY, Role.ODOMETER})
+
+
+def watched_calendars(hass: HomeAssistant) -> tuple[str, ...]:
+    """Every calendar in Home Assistant: the car tag picks out the events that are needs."""
+    return tuple(sorted(hass.states.async_entity_ids(Platform.CALENDAR)))
 
 
 def store_key(entry_id: str, name: str) -> str:
@@ -257,8 +262,12 @@ class Recorder:
             name: None if place is None else [place.latitude, place.longitude] for name, place in self.places.items()
         }
 
-    async def async_refresh_calendars(self, calendars: Sequence[str]) -> None:
-        """Read the watched calendars ahead, look up new locations, then plan again."""
+    async def async_refresh_calendars(self, tag: str) -> None:
+        """Read every calendar ahead, keep the events tagged for this car, look up their new locations, then plan again.
+
+        Untagged events are dropped at once, so their details stay private and their locations go to no lookup.
+        """
+        calendars = watched_calendars(self._hass)
         if not calendars:
             self.events = ()
         else:
@@ -277,11 +286,12 @@ class Recorder:
             else:
                 tz = dt_util.get_default_time_zone()
                 calendars_found: dict[str, Any] = dict(response or {})
-                self.events = tuple(
+                read = (
                     CalendarEvent.from_response(calendar, event, tz)
                     for calendar, found in calendars_found.items()
                     for event in found["events"]
                 )
+                self.events = tuple(event for event in read if mentions_car(tag, event))
         await self._geocode({event.location for event in self.events if event.location is not None})
         self._notify()
 

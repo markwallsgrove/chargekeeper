@@ -53,6 +53,8 @@ class CalendarEvent:
 
     calendar: str
     summary: str
+    # Car tags count here too; the label comes from the summary alone.
+    description: str
     start: datetime
     all_day: bool
     location: str | None
@@ -68,6 +70,7 @@ class CalendarEvent:
         return cls(
             calendar=calendar,
             summary=str(data.get("summary") or ""),
+            description=str(data.get("description") or ""),
             start=start,
             all_day=all_day,
             location=data.get("location") or None,
@@ -177,27 +180,35 @@ def needs(
     for event in events:
         if event.start <= context.now:
             continue
-        match = _tag(context, event.summary)
+        in_title = _tag(context, event.summary)
+        match = in_title or _tag(context, event.description)
         if match is None:
-            if _plain(event.summary):
+            if _plain(event.summary) or _plain(event.description):
                 ignored.append(
                     Ignored(label=_label(event.summary), at=event.start, reason="Plain #car with several cars")
                 )
             continue
-        found.append(_event_need(context, event, match))
+        found.append(_event_need(context, event, match, label=_label(event.summary, in_title)))
     found.extend(_manual_need(context, need) for need in manual if need.at > context.now)
     found.sort(key=lambda need: (need.ready_by, -need.level))
     return tuple(found), tuple(ignored)
 
 
 def _tag(context: Context, summary: str) -> re.Match[str] | None:
-    """The first tag in the title that means this car."""
+    """The first tag in the text that means this car."""
     own = context.tag.removeprefix("#").casefold()
     for match in TAG.finditer(summary):
         tag = match.group("tag").casefold()
         if tag == own or (tag == PLAIN_TAG and context.only_car):
             return match
     return None
+
+
+def mentions_car(tag: str, event: CalendarEvent) -> bool:
+    """Whether the title or description carries this car's tag or the plain car tag."""
+    own = tag.removeprefix("#").casefold()
+    text = f"{event.summary}\n{event.description}"
+    return any(match.group("tag").casefold() in {own, PLAIN_TAG} for match in TAG.finditer(text))
 
 
 def _plain(summary: str) -> bool:
@@ -209,7 +220,7 @@ def _label(summary: str, match: re.Match[str] | None = None) -> str:
     return " ".join(text.split()).strip(" -–") or "Calendar event"  # noqa: RUF001
 
 
-def _event_need(context: Context, event: CalendarEvent, match: re.Match[str]) -> Need:
+def _event_need(context: Context, event: CalendarEvent, match: re.Match[str], *, label: str) -> Need:
     day = event.start.date()
     if (amount := match.group("amount")) is not None and match.group("unit") == "%":
         level, basis = min(FULL, float(amount)), f"{float(amount):g}% in tag"
@@ -230,7 +241,7 @@ def _event_need(context: Context, event: CalendarEvent, match: re.Match[str]) ->
     return Need(
         id=f"cal-{digest[:10]}",
         source=Source.CALENDAR,
-        label=_label(event.summary, match),
+        label=label,
         at=event.start,
         ready_by=max(ready_by, context.now),
         level=level,

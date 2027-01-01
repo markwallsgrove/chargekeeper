@@ -39,8 +39,17 @@ CONTEXT = Context(
 )
 
 
-def _event(summary: str, start: datetime, location: str | None = None, *, all_day: bool = False) -> CalendarEvent:
-    return CalendarEvent(calendar="calendar.family", summary=summary, start=start, all_day=all_day, location=location)
+def _event(
+    summary: str, start: datetime, location: str | None = None, *, all_day: bool = False, description: str = ""
+) -> CalendarEvent:
+    return CalendarEvent(
+        calendar="calendar.family",
+        summary=summary,
+        description=description,
+        start=start,
+        all_day=all_day,
+        location=location,
+    )
 
 
 def _at(day: int, hour: int, minute: int = 0) -> datetime:
@@ -74,6 +83,35 @@ def test_the_calendar_board_gives_its_needs() -> None:
 
 def test_plain_car_tag_is_ignored_with_several_cars() -> None:
     found, ignored = needs(replace(CONTEXT, only_car=False), [_event("Football #car", _at(14, 18))], [])
+
+    assert found == ()
+    assert [(event.label, event.reason) for event in ignored] == [("Football", "Plain #car with several cars")]
+
+
+def test_a_tag_in_the_description_counts_and_the_title_is_the_label() -> None:
+    events = [
+        _event("Charge Tessi", _at(8, 0), all_day=True, description="Notes\n#tessi 100%"),
+        _event("Football", _at(14, 18), description="Bring boots #car"),
+    ]
+
+    found, _ = needs(CONTEXT, events, [])
+
+    assert [(need.label, need.ready_by, need.level, need.basis) for need in found] == [
+        ("Charge Tessi", _at(8, 7), 100, "100% in tag"),
+        ("Football", _at(14, 17), 100, "Plain #car, one car. No trip given: full"),
+    ]
+
+
+def test_a_tag_in_the_title_wins_over_the_description() -> None:
+    (need,), _ = needs(CONTEXT, [_event("Trip #tessi 80%", _at(8, 9), description="#tessi 50%")], [])
+
+    assert (need.label, need.level) == ("Trip", 80)
+
+
+def test_a_plain_car_tag_in_the_description_is_ignored_with_several_cars() -> None:
+    event = _event("Football", _at(14, 18), description="#car")
+
+    found, ignored = needs(replace(CONTEXT, only_car=False), [event], [])
 
     assert found == ()
     assert [(event.label, event.reason) for event in ignored] == [("Football", "Plain #car with several cars")]
@@ -154,12 +192,20 @@ def test_the_owners_needs_join_the_calendars() -> None:
 
 def test_calendar_events_read_from_the_service_response() -> None:
     timed = CalendarEvent.from_response(
-        "calendar.family", {"start": "2026-12-05T09:00:00+00:00", "summary": "Oxford", "location": ""}, LONDON
+        "calendar.family",
+        {"start": "2026-12-05T09:00:00+00:00", "summary": "Oxford", "description": "#tessi", "location": ""},
+        LONDON,
     )
     all_day = CalendarEvent.from_response("calendar.family", {"start": "2026-12-05"}, LONDON)
 
-    assert (timed.start, timed.all_day, timed.location, timed.summary) == (_at(5, 9), False, None, "Oxford")
-    assert (all_day.start, all_day.all_day, all_day.summary) == (_at(5, 0), True, "")
+    assert (timed.start, timed.all_day, timed.location, timed.summary, timed.description) == (
+        _at(5, 9),
+        False,
+        None,
+        "Oxford",
+        "#tessi",
+    )
+    assert (all_day.start, all_day.all_day, all_day.summary, all_day.description) == (_at(5, 0), True, "", "")
 
 
 def test_distance_is_the_great_circle() -> None:

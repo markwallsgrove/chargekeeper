@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.chargekeeper import CALENDAR_REFRESH, recorder
-from custom_components.chargekeeper.const import CONF_CALENDARS, Role
+from custom_components.chargekeeper.const import Role
 from custom_components.chargekeeper.needs import EARTH_RADIUS_KM, Place
 from custom_components.chargekeeper.recorder import GEOCODE_URL, USER_AGENT
 
@@ -51,7 +51,6 @@ class Calendars:
         self.events: list[dict[str, Any]] = list(EVENTS)
         self.error = False
         self.calls = 0
-        hass.states.async_set(FAMILY, "off")
         hass.services.async_register("calendar", "get_events", self._get, supports_response=SupportsResponse.ONLY)
 
     async def _get(self, call: ServiceCall) -> ServiceResponse:
@@ -93,23 +92,24 @@ async def _ok(hass: HomeAssistant, name: str, args: dict[str, Any]) -> dict[str,
     return result
 
 
-async def _watch(hass: HomeAssistant) -> None:
-    await _ok(hass, "set_calendars", {"calendars": [FAMILY]})
+async def _watch(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Add the family calendar and read it, as the next calendar refresh would."""
+    hass.states.async_set(FAMILY, "off")
+    await entry.runtime_data.async_refresh_calendars("#tessi")
     await hass.async_block_till_done()
 
 
 @pytest.mark.usefixtures("london")
-async def test_tagged_events_in_watched_calendars_are_needs(
+async def test_tagged_events_in_every_calendar_are_needs(
     hass: HomeAssistant,
     calendars: Calendars,
     nominatim: AiohttpClientMocker,
     loaded_entry: MockConfigEntry,
 ) -> None:
-    await _watch(hass)
+    await _watch(hass, loaded_entry)
 
     data = await _ok(hass, "list_needs", {})
 
-    assert loaded_entry.data[CONF_CALENDARS] == [FAMILY]
     assert (data["tag"], data["calendars"], data["kwh_per_km"], data["winter_factor"]) == (
         "#tessi",
         [FAMILY],
@@ -123,7 +123,7 @@ async def test_tagged_events_in_watched_calendars_are_needs(
     assert data["ignored"] == []
     assert {call[3]["User-Agent"] for call in nominatim.mock_calls} == {USER_AGENT}
     # Each place is looked up once.
-    await loaded_entry.runtime_data.async_refresh_calendars([FAMILY])
+    await loaded_entry.runtime_data.async_refresh_calendars("#tessi")
     assert nominatim.call_count == 2
 
 
@@ -135,7 +135,7 @@ async def test_needs_reach_the_plan(
     loaded_entry: MockConfigEntry,
 ) -> None:
     hass.states.async_set(TESSI_ENTITIES[Role.LEVEL], "40")
-    await _watch(hass)
+    await _watch(hass, loaded_entry)
 
     data = await _ok(hass, "explain_plan", {})
 
@@ -155,7 +155,7 @@ async def test_a_plain_car_tag_with_two_cars_is_ignored(
     other.add_to_hass(hass)
     await hass.config_entries.async_setup(other.entry_id)
     calendars.events = [{"start": "2026-12-14T18:00:00+00:00", "summary": "Football #car"}]
-    await _watch(hass)
+    await _watch(hass, loaded_entry)
 
     data = await _ok(hass, "list_needs", {})
 
@@ -166,16 +166,6 @@ async def test_a_plain_car_tag_with_two_cars_is_ignored(
 
 
 @pytest.mark.usefixtures("london")
-async def test_an_unknown_calendar_is_refused(hass: HomeAssistant, loaded_entry: MockConfigEntry) -> None:
-    hass.states.async_set("sensor.family", "on")
-
-    error, data = await _call(hass, "set_calendars", {"car": "Tessi", "calendars": ["calendar.nope", "sensor.family"]})
-
-    assert error
-    assert data == {"error": "unknown_calendar", "message": "No calendar is called calendar.nope, sensor.family."}
-
-
-@pytest.mark.usefixtures("london")
 async def test_a_calendar_that_fails_keeps_its_events(
     hass: HomeAssistant,
     calendars: Calendars,
@@ -183,10 +173,10 @@ async def test_a_calendar_that_fails_keeps_its_events(
     loaded_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    await _watch(hass)
+    await _watch(hass, loaded_entry)
     calendars.error = True
 
-    await loaded_entry.runtime_data.async_refresh_calendars([FAMILY])
+    await loaded_entry.runtime_data.async_refresh_calendars("#tessi")
 
     assert len((await _ok(hass, "list_needs", {}))["needs"]) == 2
     assert "Could not read the calendars calendar.family: calendar offline" in caplog.text
@@ -199,11 +189,36 @@ async def test_no_calendars_means_no_calendar_needs(
     nominatim: AiohttpClientMocker,
     loaded_entry: MockConfigEntry,
 ) -> None:
-    await _watch(hass)
-    await _ok(hass, "set_calendars", {"calendars": []})
-    await hass.async_block_till_done()
+    await _watch(hass, loaded_entry)
+    hass.states.async_remove(FAMILY)
+    await loaded_entry.runtime_data.async_refresh_calendars("#tessi")
 
     assert (await _ok(hass, "list_needs", {}))["needs"] == []
+
+
+@pytest.mark.usefixtures("london")
+async def test_only_events_with_the_car_tag_are_kept_or_looked_up(
+    hass: HomeAssistant,
+    calendars: Calendars,
+    aioclient_mock: AiohttpClientMocker,
+    loaded_entry: MockConfigEntry,
+) -> None:
+    calendars.events = [
+        {"start": "2026-12-14T09:00:00+00:00", "summary": "Dentist", "location": "Harley Street"},
+        {"start": "2026-12-14T10:00:00+00:00", "summary": "Standup #work", "location": "Office"},
+        {"start": "2026-12-14T11:00:00+00:00", "summary": "Trip #TESSI 90%"},
+        {"start": "2026-12-14T12:00:00+00:00", "summary": "Football #car"},
+        {"start": "2026-12-14T13:00:00+00:00", "summary": "Charge", "description": "#tessi 100%"},
+    ]
+
+    await _watch(hass, loaded_entry)
+
+    assert [event.summary for event in loaded_entry.runtime_data.events] == [
+        "Trip #TESSI 90%",
+        "Football #car",
+        "Charge",
+    ]
+    assert aioclient_mock.call_count == 0
 
 
 @pytest.mark.usefixtures("london")
@@ -216,7 +231,7 @@ async def test_a_failed_lookup_is_tried_again(
 ) -> None:
     calendars.events = [EVENTS[1]]
     aioclient_mock.get(GEOCODE_URL, exc=aiohttp.ClientError("down"))  # type: ignore[no-untyped-call]
-    await _watch(hass)
+    await _watch(hass, loaded_entry)
 
     assert loaded_entry.runtime_data.places == {}
     assert "Could not look up Oxford OX1: down" in caplog.text
@@ -232,7 +247,7 @@ async def test_calendars_are_read_again_and_places_kept(
     loaded_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    await _watch(hass)
+    await _watch(hass, loaded_entry)
     calls = calendars.calls
 
     freezer.tick(CALENDAR_REFRESH)

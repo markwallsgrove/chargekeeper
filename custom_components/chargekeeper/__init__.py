@@ -91,7 +91,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ChargekeeperConfigEntry)
     @callback
     def refresh_calendars(_now: datetime | None = None) -> None:
         entry.async_create_background_task(
-            hass, recorder.async_refresh_calendars(Car.from_entry(entry).calendars), "chargekeeper calendars"
+            hass, recorder.async_refresh_calendars(Car.from_entry(entry).tag), "chargekeeper calendars"
         )
 
     refresh_calendars()

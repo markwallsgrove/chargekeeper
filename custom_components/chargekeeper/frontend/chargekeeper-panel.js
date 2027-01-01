@@ -289,9 +289,8 @@ export function settingsView(data) {
   ${field("forecast", "Forecast entries, comma separated", solar.forecast.map((f) => f.entry_id).join(", "))}
   ${solar.forecast.length ? `<p class="muted">${esc(solar.forecast.map((f) => f.title ?? f.entry_id).join(", "))}</p>` : ""}
   ${field("weather", "Weather entity", solar.weather ?? "")}${field("grid_export", "Grid export sensor", solar.grid_export ?? "")}<button>Save</button></form>`;
-  const alerts = `<form data-tool="set_calendars">${field("calendars", "Calendars, comma separated", data.needs.calendars.join(", "))}<button>Save</button></form>
-  <form data-tool="set_notify">${field("service", "Notify service", car.notify ?? "", 'placeholder="notify.mobile_app_phone"')}<button>Save</button></form>
-  <p class="muted">Car tag ${esc(car.tag)}: tag calendar events with it.</p>`;
+  const alerts = `<form data-tool="set_notify">${field("service", "Notify service", car.notify ?? "", 'placeholder="notify.mobile_app_phone"')}<button>Save</button></form>
+  <p class="muted">Car tag ${esc(car.tag)}: tag an event in any calendar with it.</p>`;
   return `<div class="grid">${card("Battery and solar", battery)}${card("Tariff", tariff)}${card("Solar forecast", solarForm)}${card("Calendar and alerts", alerts)}</div>`;
 }
 
@@ -377,7 +376,7 @@ const NUMBERS = new Set([
   "reserve_floor", "band_low", "band_high", "readiness_percentile", "ready_before_minutes", "solar_start_w",
   "solar_start_minutes", "solar_import_w", "solar_margin", "price", "off_peak_price", "export_price", "km",
 ]);
-const LISTS = new Set(["calendars", "price_entities", "forecast"]);
+const LISTS = new Set(["price_entities", "forecast"]);
 
 // A form's fields as tool arguments: numbers as numbers, lists split on commas, empty optional fields left out.
 export function formArgs(tool, entries) {
